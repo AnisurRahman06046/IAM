@@ -59,7 +59,12 @@ export async function apiCall<T = unknown>(
   // Handle 204 No Content
   const text = await resp.text();
   if (!text) return undefined as T;
-  return JSON.parse(text);
+  const json = JSON.parse(text);
+  // Auth service wraps in { success, data } — unwrap if present
+  if (json && typeof json === "object" && "success" in json && "data" in json) {
+    return json.data as T;
+  }
+  return json as T;
 }
 
 export class ApiError extends Error {

@@ -23,13 +23,6 @@ export class ResponseInterceptor<T>
   ): Observable<WrappedResponse<T>> {
     return next.handle().pipe(
       map((data) => {
-        if (data && typeof data === 'object' && 'meta' in data && 'items' in data) {
-          return {
-            success: true as const,
-            data: data.items,
-            meta: data.meta,
-          };
-        }
         return {
           success: true as const,
           data,

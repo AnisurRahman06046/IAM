@@ -36,7 +36,7 @@ export function LoginPage() {
             Platform administration for Doer IAM products
           </Text>
           <Button type="primary" size="large" block onClick={login}>
-            Sign In with Keycloak
+            Sign In with Doer
           </Button>
         </Space>
       </Card>

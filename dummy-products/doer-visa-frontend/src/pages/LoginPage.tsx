@@ -103,7 +103,7 @@ export function LoginPage() {
         {!showRegister ? (
           <>
             <button style={s.loginBtn} onClick={login}>
-              Sign In with Keycloak
+              Sign In with Doer
             </button>
             <div style={s.divider}>
               <div style={s.line} />
