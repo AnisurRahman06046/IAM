@@ -4,8 +4,10 @@ import {
   Column,
   CreateDateColumn,
   UpdateDateColumn,
+  OneToMany,
   Index,
 } from 'typeorm';
+import { ProductService } from './product-service.entity';
 
 export enum ProductStatus {
   ACTIVE = 'active',
@@ -53,6 +55,9 @@ export class Product {
 
   @Column({ name: 'apisix_route_id', nullable: true })
   apisixRouteId: string;
+
+  @OneToMany(() => ProductService, (svc) => svc.product, { cascade: true })
+  services: ProductService[];
 
   @Column({ type: 'enum', enum: ProductStatus, default: ProductStatus.ACTIVE })
   status: ProductStatus;

@@ -1,6 +1,6 @@
 # Doer IAM — Developer Setup Guide
 
-A step-by-step guide for any developer to set up the Doer IAM infrastructure from scratch. This covers Phase 1 (Infrastructure) and Phase 2 (Keycloak Realm Configuration).
+A step-by-step guide for any developer to set up the Doer IAM infrastructure from scratch. This covers all phases including infrastructure, Keycloak realm, auth service, admin portal, multi-service routing, gateway RBAC, and demo microservices.
 
 ---
 
@@ -27,8 +27,18 @@ A step-by-step guide for any developer to set up the Doer IAM infrastructure fro
   - [Step 2.2 — Save Client Secrets](#step-22--save-client-secrets)
   - [Step 2.3 — Verify in Keycloak Admin Console](#step-23--verify-in-keycloak-admin-console)
   - [Step 2.4 — Understand the Token Structure](#step-24--understand-the-token-structure)
+- [Phase 3 — Auth Service](#phase-3--auth-service)
+- [Phase 4 — Admin Portal](#phase-4--admin-portal)
+- [Phase 5 — Multi-Service Routing & Gateway RBAC](#phase-5--multi-service-routing--gateway-rbac)
+  - [Creating a Product with Microservices](#creating-a-product-with-microservices)
+  - [Adding Microservices](#adding-microservices)
+  - [Configuring Gateway RBAC Rules](#configuring-gateway-rbac-rules)
+  - [How Gateway RBAC Works](#how-gateway-rbac-works)
+- [Phase 6 — Demo Microservices](#phase-6--demo-microservices)
+- [Phase 7 — Testing](#phase-7--testing)
 - [Day-to-Day Commands](#day-to-day-commands)
 - [Troubleshooting](#troubleshooting)
+- [Postman Collection](#postman-collection)
 - [Service URLs Quick Reference](#service-urls-quick-reference)
 
 ---
@@ -179,7 +189,8 @@ IAM/
 │
 ├── config/
 │   ├── apisix/
-│   │   └── config.yaml           # APISIX gateway configuration
+│   │   ├── config.yaml           # APISIX gateway configuration
+│   │   └── setup-routes.sh       # Base APISIX route setup (auth + admin portal)
 │   ├── keycloak/
 │   │   └── doer-realm.json       # Exported realm config (config-as-code)
 │   ├── prometheus/
@@ -197,15 +208,33 @@ IAM/
 │   └── setup-realm.sh            # Configure Keycloak realm (Phase 2)
 │
 ├── services/
-│   └── auth-service/             # Custom Auth Service (Phase 3 — future)
+│   ├── auth-service/             # NestJS Auth Service (port 3001)
+│   │   └── src/
+│   │       ├── database/entities/ # TypeORM entities (tenants, products, product_services, etc.)
+│   │       ├── gateway/           # APISIX gateway integration + Lua RBAC engine
+│   │       ├── products/          # Product, service, and route rule management
+│   │       ├── tenants/           # Tenant CRUD
+│   │       └── users/             # User management
+│   └── admin-portal/             # React + Ant Design Admin UI (port 5174)
+│
+├── dummy-products/
+│   ├── visa-mgmt/                # Demo Visa Management API (port 4001)
+│   └── doc-mgmt/                 # Demo Document Management API (port 4002)
+│
+├── postman/
+│   └── Doer-IAM.postman_collection.json  # Postman API collection (49 endpoints)
 │
 ├── themes/
-│   └── keycloakify/              # Custom login themes (Phase 5 — future)
+│   └── keycloakify/              # Custom login themes (Keycloakify v11)
+│
+├── docs/
+│   ├── GETTING-STARTED.md        # Quick-start guide
+│   └── INTEGRATION-GUIDE.md      # Developer integration guide
 │
 ├── ARCHITECTURE.md               # System architecture documentation
 ├── USE-CASES.md                  # 28 use case flows
 ├── IMPLEMENTATION-PLAN.md        # 8-phase implementation checklist
-└── SETUP-GUIDE.md                # This file
+└── SETUP-GUIDE.md                # This file (detailed reference)
 ```
 
 ---
@@ -727,6 +756,290 @@ When a user logs in via any Doer product, they receive a JWT access token. Here 
 
 ---
 
+## Phase 3 — Auth Service
+
+The Auth Service is a NestJS application that acts as the control plane for the entire IAM system. It manages products, tenants, users, and APISIX gateway routes.
+
+### Step 3.1 — Install and Start
+
+```bash
+cd IAM/services/auth-service
+npm install
+npm run start:dev
+```
+
+The service:
+- Runs on **port 3001**
+- Auto-runs TypeORM migrations on startup (creates `tenants`, `products`, `product_services`, `service_route_rules`, and other tables in `doer_auth`)
+- Connects to Keycloak via service account (`doer-auth-svc`)
+- Connects to Redis for OTP codes and rate limiting
+- Swagger API docs at **http://localhost:3001/api/docs**
+
+### Step 3.2 — Configure APISIX Base Routes
+
+```bash
+cd IAM/
+bash config/apisix/setup-routes.sh
+```
+
+This creates the base APISIX routes for the auth service and admin portal:
+- Route 1: Auth service public endpoints (`/api/auth/*`) — no JWT required
+- Route 2: Auth service admin endpoints (`/api/admin/*`, `/api/tenants/*`) — JWT required, `platform_admin` role enforced
+- Route 3: Admin portal static files
+
+> **Note**: Product microservice routes (e.g., `/api/visa/applications/*`) are NOT created here. They are created automatically by the auth service when you add services to a product.
+
+### Key API Groups
+
+| Prefix | Auth | Purpose |
+|--------|------|---------|
+| `POST /api/auth/*` | Public | Registration, login, OTP |
+| `GET/POST /api/admin/products/*` | `platform_admin` | Product CRUD, service management, RBAC rules |
+| `GET/POST /api/admin/tenants/*` | `platform_admin` | Tenant CRUD |
+| `GET/POST /api/tenants/:id/users/*` | `tenant_admin` | User management within a tenant |
+| `GET /api/admin/audit-logs` | `platform_admin` | Audit trail |
+
+---
+
+## Phase 4 — Admin Portal
+
+The Admin Portal is a React + Ant Design application for platform and tenant administrators.
+
+### Step 4.1 — Install and Start
+
+```bash
+cd IAM/services/admin-portal
+npm install
+npm run dev
+```
+
+Open **http://localhost:5174** and log in with `admin` / `admin` (platform admin).
+
+### What You Can Do
+
+- **Products**: Create products with permissions, roles, and microservices. Configure gateway RBAC rules.
+- **Tenants**: Create tenants (Keycloak organizations) with a tenant admin user.
+- **Users**: Manage users within tenants — assign roles, reset passwords.
+- **Audit Logs**: View all administrative actions.
+
+---
+
+## Phase 5 — Multi-Service Routing & Gateway RBAC
+
+This is the core new feature. Instead of a single backend per product, you can now define multiple microservices, each with its own APISIX route and gateway-level RBAC rules.
+
+### Creating a Product with Microservices
+
+In the Admin Portal → **Products > Create New Product**:
+
+1. Fill in product info (name, slug, description, frontend URL)
+2. Select **Multi-Service** routing mode (instead of "Single Backend")
+3. Define permissions and roles as before
+4. Click **Create Product**
+
+> **Single Backend vs Multi-Service:**
+> - **Single Backend** (legacy): One backend URL + port. All API routes go to one service.
+> - **Multi-Service**: Multiple microservices, each with its own host, port, and base path. Each gets a separate APISIX route with optional gateway-level RBAC.
+
+### Adding Microservices
+
+After creating the product, go to **Products > [Product Name] > Services** tab.
+
+Click **Add Service** for each microservice:
+
+| Field | Description | Example |
+|-------|-------------|---------|
+| Name | Display name | `Visa Management` |
+| Slug | URL-friendly identifier (unique per product) | `visa-mgmt` |
+| Host | Backend hostname | `localhost` |
+| Port | Backend port | `4001` |
+| Base Path | URL path suffix (unique per product) | `/applications` |
+
+When a service is added, the auth service automatically:
+1. Creates an APISIX route (e.g., `product-doer-visa-svc-visa-mgmt`)
+2. Sets the upstream to `host:port`
+3. Configures `openid-connect` plugin for JWT validation
+4. Injects a Lua `serverless-pre-function` that extracts identity from JWT and sets headers
+
+The resulting APISIX route URL pattern is:
+```
+/api/{product-prefix}{basePath}/*
+```
+
+For product slug `doer-visa`, the prefix is `visa`. So:
+- Service with basePath `/applications` → `http://localhost:9080/api/visa/applications/*`
+- Service with basePath `/documents` → `http://localhost:9080/api/visa/documents/*`
+
+### Configuring Gateway RBAC Rules
+
+In the **Services** tab, expand a service and click **Add Rule**.
+
+Each rule defines:
+
+| Field | Description | Example |
+|-------|-------------|---------|
+| Path Pattern | Glob-style path to match | `/`, `/*`, `/*/approve` |
+| HTTP Methods | Which methods this rule applies to | `POST`, `GET`, `PUT` |
+| Required Roles | Client roles needed (from the product's permission set) | `create_application`, `manage_all` |
+| Match Type | How to check roles: `any` (OR) or `all` (AND) | `any` |
+| Sort Order | Priority (lower = checked first) | `0` |
+
+Example rules for a visa management service:
+
+| Path Pattern | Methods | Required Roles | Match Type |
+|-------------|---------|---------------|-----------|
+| `/` | `POST` | `create_application`, `manage_all` | any |
+| `/` | `GET` | `view_application`, `manage_all` | any |
+| `/*` | `GET` | `view_application`, `manage_all` | any |
+| `/*/process` | `PUT` | `process_application`, `manage_all` | any |
+| `/*/approve` | `PUT` | `approve_application`, `manage_all` | any |
+
+After adding/changing rules, click the **Sync** button to push the updated Lua function to APISIX.
+
+### How Gateway RBAC Works
+
+The Lua function in APISIX's `serverless-pre-function` plugin does two things:
+
+**Step 1 — Identity extraction** (always runs):
+- Decodes the base64 `X-Userinfo` header (set by `openid-connect` plugin)
+- Injects headers: `X-User-Id`, `X-User-Email`, `X-User-Roles`, `X-Client-Roles`, `X-Organization-Id`
+
+**Step 2 — RBAC enforcement** (runs if rules are configured):
+
+```
+1. If user has `platform_admin` in realm roles → ALLOW (bypass all rules)
+2. If no rules configured for this service → ALLOW (open service)
+3. For each rule (sorted by sort_order):
+   a. Match HTTP method AND path pattern against request
+   b. If match found:
+      - "any" match type: user needs ANY of required_roles → ALLOW / 403
+      - "all" match type: user needs ALL of required_roles → ALLOW / 403
+4. No rule matched → 403 DEFAULT-DENY
+```
+
+**Key behaviors:**
+- **`platform_admin` bypass**: Users with `platform_admin` realm role always pass.
+- **Open service**: Services with zero rules allow all authenticated requests.
+- **Default-deny**: If rules exist but none match, the request gets 403.
+- **Path pattern syntax**: `*` matches one path segment, `**` matches multiple segments.
+- **Input sanitization**: Path patterns are restricted to `[a-zA-Z0-9/\-_*]` to prevent Lua injection.
+
+---
+
+## Phase 6 — Demo Microservices
+
+Two demo Express microservices are provided for testing the multi-service routing and gateway RBAC features.
+
+### Visa Management API (port 4001)
+
+```bash
+cd IAM/dummy-products/visa-mgmt
+npm install
+npm run dev
+```
+
+Endpoints:
+- `GET /api/visa/applications/health` — Health check
+- `GET /api/visa/applications/me` — Return user identity from APISIX headers
+- `POST /api/visa/applications` — Create visa application
+- `GET /api/visa/applications` — List applications (org-scoped)
+- `GET /api/visa/applications/:id` — Get single application
+- `PUT /api/visa/applications/:id/process` — Process application
+- `PUT /api/visa/applications/:id/approve` — Approve application
+- `PUT /api/visa/applications/:id/reject` — Reject application
+- `DELETE /api/visa/applications/:id` — Delete application
+
+### Document Management API (port 4002)
+
+```bash
+cd IAM/dummy-products/doc-mgmt
+npm install
+npm run dev
+```
+
+Endpoints:
+- `GET /api/visa/documents/health` — Health check
+- `GET /api/visa/documents/me` — Return user identity from APISIX headers
+- `POST /api/visa/documents` — Upload document (simulated)
+- `GET /api/visa/documents` — List documents (org-scoped)
+- `GET /api/visa/documents/:id` — Get single document
+- `PUT /api/visa/documents/:id/verify` — Verify document
+- `PUT /api/visa/documents/:id/reject` — Reject document
+- `DELETE /api/visa/documents/:id` — Delete document
+
+Both services:
+- Read user identity from APISIX headers (`X-User-Id`, `X-User-Email`, `X-Client-Roles`, `X-Organization-Id`)
+- Use in-memory stores (data resets on restart)
+- Apply organization-based data isolation
+- Have middleware-level role checks as a second defense layer
+- Zero JWT logic — all auth is handled by APISIX
+
+---
+
+## Phase 7 — Testing
+
+### Quick Smoke Test via curl
+
+```bash
+# 1. Get a token for the tenant admin
+TOKEN=$(curl -sf -X POST "http://localhost:8080/realms/doer/protocol/openid-connect/token" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "client_id=doer-visa" \
+  -d "grant_type=password" \
+  -d "username=admin@acme.com" \
+  -d "password=Test1234@pass" \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+
+# 2. Create a visa application (via APISIX gateway)
+curl -sf -X POST http://localhost:9080/api/visa/applications \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"applicantName":"John Doe","visaType":"tourist","destination":"France"}'
+
+# 3. List applications
+curl -sf http://localhost:9080/api/visa/applications \
+  -H "Authorization: Bearer $TOKEN" | python3 -m json.tool
+
+# 4. Upload a document
+curl -sf -X POST http://localhost:9080/api/visa/documents \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"fileName":"passport.pdf","fileType":"application/pdf","fileSize":1024}'
+
+# 5. List documents
+curl -sf http://localhost:9080/api/visa/documents \
+  -H "Authorization: Bearer $TOKEN" | python3 -m json.tool
+```
+
+### Test Gateway RBAC
+
+```bash
+# Create a user with "student" role (only create_application + view_application)
+# via Admin Portal → Tenants → ACME Corp → Users → Add User
+
+# Get token for that user
+STUDENT_TOKEN=$(curl -sf -X POST "http://localhost:8080/realms/doer/protocol/openid-connect/token" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "client_id=doer-visa&grant_type=password&username=student@acme.com&password=Test1234@pass" \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+
+# Allowed — student has create_application:
+curl -sf -X POST http://localhost:9080/api/visa/applications \
+  -H "Authorization: Bearer $STUDENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"applicantName":"Jane Doe","visaType":"work","destination":"Germany"}'
+# → 201 Created
+
+# Blocked — student lacks process_application:
+curl -sf -o /dev/null -w "%{http_code}" -X PUT \
+  http://localhost:9080/api/visa/applications/some-id/process \
+  -H "Authorization: Bearer $STUDENT_TOKEN" \
+  -H "Content-Type: application/json" -d '{}'
+# → 403 Forbidden (blocked at APISIX, never reaches backend)
+```
+
+---
+
 ## Day-to-Day Commands
 
 ### Starting Everything
@@ -739,6 +1052,22 @@ cd IAM/
 # Terminal 2 — Start Docker services
 cd IAM/
 ./scripts/start-infra.sh
+
+# Terminal 3 — Start Auth Service
+cd IAM/services/auth-service
+npm run start:dev
+
+# Terminal 4 — Start Admin Portal
+cd IAM/services/admin-portal
+npm run dev
+
+# Terminal 5 — Start Visa Management API
+cd IAM/dummy-products/visa-mgmt
+npm run dev
+
+# Terminal 6 — Start Document Management API
+cd IAM/dummy-products/doc-mgmt
+npm run dev
 
 # Verify all is running
 ./scripts/verify-infra.sh
@@ -915,14 +1244,45 @@ If it fails, check your Docker version (must be 20.10+) and that `extra_hosts` i
 
 ---
 
+## Postman Collection
+
+A comprehensive Postman collection is available at `postman/Doer-IAM.postman_collection.json` with 49 endpoints across 7 folders.
+
+### Import
+
+1. Open Postman → **Import** → select `postman/Doer-IAM.postman_collection.json`
+2. The collection includes pre-configured variables and auto-saving test scripts
+
+### Folders
+
+| Folder | Description |
+|--------|-------------|
+| Authentication (Tokens) | Get tokens for platform admin, tenant admin, tenant user |
+| Central Auth — Public | Registration, tenant lookup |
+| Central Auth — Products | Product CRUD + microservice management + RBAC rules |
+| Central Auth — Tenants | Tenant CRUD |
+| Central Auth — Users | User management within tenants |
+| Central Auth — Platform | Audit logs, platform stats |
+| Visa Management (via APISIX) | Visa application CRUD through gateway |
+| Document Management (via APISIX) | Document CRUD through gateway |
+
+Test scripts auto-save IDs (e.g., `product_id`, `service_visa_id`, `tenant_id`) so you can run requests sequentially without copying values.
+
+---
+
 ## Service URLs Quick Reference
 
 | Service | URL | Credentials |
 |---------|-----|------------|
 | Keycloak Admin Console | http://localhost:8080/admin | admin / admin |
 | Keycloak Account Console | http://localhost:8080/realms/doer/account | (user login) |
+| Auth Service | http://localhost:3001 | — |
+| Auth Service Swagger | http://localhost:3001/api/docs | — |
+| Admin Portal | http://localhost:5174 | admin / admin |
 | APISIX Gateway | http://localhost:9080 | — |
 | APISIX Admin API | http://localhost:9180 | Header: `X-API-KEY: doer_apisix_admin_key_2026` |
+| Visa Management API | http://localhost:4001 | — (via APISIX headers) |
+| Document Management API | http://localhost:4002 | — (via APISIX headers) |
 | Redis | localhost:6379 | Password: `doer_redis_2026` |
 | PostgreSQL (Keycloak) | localhost:5432/keycloak | keycloak_user / keycloak_pass_2026 |
 | PostgreSQL (Auth) | localhost:5432/doer_auth | doer_auth_user / doer_auth_pass_2026 |
@@ -930,6 +1290,15 @@ If it fails, check your Docker version (must be 20.10+) and that `extra_hosts` i
 | Grafana | http://localhost:3000 | admin / admin |
 | OIDC Discovery | http://localhost:8080/realms/doer/.well-known/openid-configuration | — |
 
+### APISIX Gateway Routes
+
+| Gateway URL | Routes To | Backend |
+|-------------|-----------|---------|
+| `/api/auth/*` | Auth Service (public) | localhost:3001 |
+| `/api/admin/*`, `/api/tenants/*` | Auth Service (admin) | localhost:3001 |
+| `/api/visa/applications/*` | Visa Management | localhost:4001 |
+| `/api/visa/documents/*` | Document Management | localhost:4002 |
+
 ---
 
-*Last updated: February 2026 | Keycloak 26.5.4 | APISIX 3.11.0*
+*Last updated: March 2026 | Keycloak 26.5.4 | APISIX 3.11.0*

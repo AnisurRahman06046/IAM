@@ -1,8 +1,8 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Form, Input, InputNumber, Button, Card, Typography, message, Divider, Space, Select, Checkbox, Tag } from "antd";
+import { Form, Input, InputNumber, Button, Card, Typography, message, Divider, Space, Select, Checkbox, Tag, Radio } from "antd";
 import { PlusOutlined, DeleteOutlined } from "@ant-design/icons";
-import { productsApi, type CreateProductPayload } from "../../api/products";
+import { productsApi, type CreateProductPayload, type CreateServicePayload } from "../../api/products";
 
 const { Title, Text } = Typography;
 
@@ -17,6 +17,15 @@ interface RoleEntry {
   permissions: string[];
 }
 
+interface ServiceEntry {
+  name: string;
+  slug: string;
+  description: string;
+  host: string;
+  port: number | null;
+  basePath: string;
+}
+
 export function ProductCreatePage() {
   const [loading, setLoading] = useState(false);
   const [permissions, setPermissions] = useState<PermissionEntry[]>([]);
@@ -26,6 +35,14 @@ export function ProductCreatePage() {
   const [roleName, setRoleName] = useState("");
   const [roleDesc, setRoleDesc] = useState("");
   const [rolePerms, setRolePerms] = useState<string[]>([]);
+  const [routingMode, setRoutingMode] = useState<"single" | "multi">("single");
+  const [services, setServices] = useState<ServiceEntry[]>([]);
+  const [svcName, setSvcName] = useState("");
+  const [svcSlug, setSvcSlug] = useState("");
+  const [svcDesc, setSvcDesc] = useState("");
+  const [svcHost, setSvcHost] = useState("localhost");
+  const [svcPort, setSvcPort] = useState<number | null>(null);
+  const [svcBasePath, setSvcBasePath] = useState("");
   const navigate = useNavigate();
   const [form] = Form.useForm();
 
@@ -38,6 +55,23 @@ export function ProductCreatePage() {
         roles: roles.length > 0 ? roles : undefined,
         defaultRole: values.defaultRole || undefined,
       };
+
+      if (routingMode === "multi" && services.length > 0) {
+        payload.services = services
+          .filter((s) => s.slug && s.host && s.port && s.basePath)
+          .map((s) => ({
+            name: s.name,
+            slug: s.slug,
+            description: s.description || undefined,
+            host: s.host,
+            port: s.port!,
+            basePath: s.basePath,
+          }));
+        // Clear single-backend fields in multi-service mode
+        delete payload.backendUrl;
+        delete payload.backendPort;
+      }
+
       const product = await productsApi.create(payload);
       message.success(`Product "${product.name}" created with ${permissions.length} permissions and ${roles.length} roles`);
       navigate(`/products/${product.id}`);
@@ -106,6 +140,42 @@ export function ProductCreatePage() {
     }
   };
 
+  // ─── Service Management ───────────────────────────────
+  const addService = () => {
+    const slug = svcSlug.trim() || svcName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    if (!svcName.trim() || !slug || !svcHost.trim() || !svcPort || !svcBasePath.trim()) {
+      message.warning("Please fill in all service fields (name, host, port, base path)");
+      return;
+    }
+    if (services.find((s) => s.slug === slug)) {
+      message.warning(`Service slug "${slug}" already exists`);
+      return;
+    }
+    const basePath = svcBasePath.startsWith("/") ? svcBasePath : `/${svcBasePath}`;
+    if (services.find((s) => s.basePath === basePath)) {
+      message.warning(`Base path "${basePath}" already exists`);
+      return;
+    }
+    setServices([...services, {
+      name: svcName.trim(),
+      slug,
+      description: svcDesc.trim(),
+      host: svcHost.trim(),
+      port: svcPort,
+      basePath,
+    }]);
+    setSvcName("");
+    setSvcSlug("");
+    setSvcDesc("");
+    setSvcHost("localhost");
+    setSvcPort(null);
+    setSvcBasePath("");
+  };
+
+  const removeService = (slug: string) => {
+    setServices(services.filter((s) => s.slug !== slug));
+  };
+
   return (
     <>
       <Title level={4}>Create New Product</Title>
@@ -140,13 +210,112 @@ export function ProductCreatePage() {
             <Input placeholder="e.g. http://localhost:5173" />
           </Form.Item>
 
-          <Form.Item name="backendUrl" label="Backend Host">
-            <Input placeholder="e.g. localhost" />
+          <Form.Item label="Routing Mode">
+            <Radio.Group value={routingMode} onChange={(e) => setRoutingMode(e.target.value)}>
+              <Radio.Button value="single">Single Backend</Radio.Button>
+              <Radio.Button value="multi">Multi-Service</Radio.Button>
+            </Radio.Group>
           </Form.Item>
 
-          <Form.Item name="backendPort" label="Backend Port">
-            <InputNumber placeholder="e.g. 4001" min={1} max={65535} style={{ width: "100%" }} />
-          </Form.Item>
+          {routingMode === "single" ? (
+            <>
+              <Form.Item name="backendUrl" label="Backend Host">
+                <Input placeholder="e.g. localhost" />
+              </Form.Item>
+              <Form.Item name="backendPort" label="Backend Port">
+                <InputNumber placeholder="e.g. 4001" min={1} max={65535} style={{ width: "100%" }} />
+              </Form.Item>
+            </>
+          ) : (
+            <>
+              <Text type="secondary" style={{ display: "block", marginBottom: 16 }}>
+                Add microservices that will be routed through APISIX. Each service gets its own route
+                with gateway-level RBAC. Rules are configured after creation on the product detail page.
+              </Text>
+
+              <div style={{
+                background: "#fafafa", borderRadius: 8, padding: 16, marginBottom: 12,
+                border: "1px solid #e5e7eb",
+              }}>
+                <Space style={{ marginBottom: 8, width: "100%", flexWrap: "wrap" }} direction="vertical">
+                  <Space wrap>
+                    <Input
+                      placeholder="Service name"
+                      value={svcName}
+                      onChange={(e) => {
+                        setSvcName(e.target.value);
+                        if (!svcSlug) {
+                          setSvcSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""));
+                        }
+                      }}
+                      style={{ width: 180 }}
+                    />
+                    <Input
+                      placeholder="Slug (e.g. visa-mgmt)"
+                      value={svcSlug}
+                      onChange={(e) => setSvcSlug(e.target.value)}
+                      style={{ width: 150 }}
+                    />
+                    <Input
+                      placeholder="Host"
+                      value={svcHost}
+                      onChange={(e) => setSvcHost(e.target.value)}
+                      style={{ width: 120 }}
+                    />
+                    <InputNumber
+                      placeholder="Port"
+                      value={svcPort}
+                      onChange={(v) => setSvcPort(v)}
+                      min={1}
+                      max={65535}
+                      style={{ width: 100 }}
+                    />
+                    <Input
+                      placeholder="Base path (e.g. /applications)"
+                      value={svcBasePath}
+                      onChange={(e) => setSvcBasePath(e.target.value)}
+                      style={{ width: 200 }}
+                    />
+                  </Space>
+                  <Input
+                    placeholder="Description (optional)"
+                    value={svcDesc}
+                    onChange={(e) => setSvcDesc(e.target.value)}
+                    style={{ width: "100%" }}
+                  />
+                  <Button icon={<PlusOutlined />} onClick={addService}>Add Service</Button>
+                </Space>
+              </div>
+
+              {services.length > 0 && (
+                <div style={{
+                  background: "#f0f9ff", borderRadius: 8, padding: 12, marginBottom: 16,
+                  border: "1px solid #bae6fd",
+                }}>
+                  {services.map((svc) => (
+                    <div key={svc.slug} style={{
+                      display: "flex", justifyContent: "space-between", alignItems: "center",
+                      padding: "8px 0", borderBottom: "1px solid #e0f2fe",
+                    }}>
+                      <div>
+                        <Tag color="blue" style={{ fontWeight: 600 }}>{svc.name}</Tag>
+                        <Text code>{svc.slug}</Text>
+                        <Text type="secondary" style={{ marginLeft: 8 }}>
+                          {svc.host}:{svc.port}{svc.basePath}
+                        </Text>
+                        {svc.description && (
+                          <Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
+                            — {svc.description}
+                          </Text>
+                        )}
+                      </div>
+                      <Button type="text" size="small" danger icon={<DeleteOutlined />} onClick={() => removeService(svc.slug)} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
 
           {/* ─── Step 1: Permissions ────────────────────── */}
           <Divider orientation="left">Step 1: Permissions</Divider>

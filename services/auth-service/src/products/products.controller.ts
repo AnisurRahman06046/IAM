@@ -13,19 +13,27 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { RequestUser } from '../common/interfaces/jwt-payload.interface';
 import { ProductsService } from './products.service';
+import { ProductServicesService } from './product-services.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { CreateClientRoleDto } from './dto/create-client-role.dto';
 import { CreateCompositeRoleDto } from './dto/create-composite-role.dto';
 import { UpdateRouteDto } from './dto/update-route.dto';
 import { ProductResponseDto } from './dto/product-response.dto';
+import { CreateProductServiceDto } from './dto/create-product-service.dto';
+import { UpdateProductServiceDto } from './dto/update-product-service.dto';
+import { CreateRouteRuleDto } from './dto/create-route-rule.dto';
+import { UpdateRouteRuleDto } from './dto/update-route-rule.dto';
 
 @ApiTags('Products')
 @ApiBearerAuth()
 @Controller('api/admin/products')
 @Roles('platform_admin')
 export class ProductsController {
-  constructor(private readonly productsService: ProductsService) {}
+  constructor(
+    private readonly productsService: ProductsService,
+    private readonly productServicesService: ProductServicesService,
+  ) {}
 
   @Post()
   @ApiOperation({ summary: 'Create product (full onboarding orchestration)' })
@@ -162,5 +170,108 @@ export class ProductsController {
   @ApiOperation({ summary: 'List tenants for this product' })
   getProductTenants(@Param('id') id: string) {
     return this.productsService.getProductTenants(id);
+  }
+
+  // ─── Product Services (Multi-Service Routing) ────────
+
+  @Post(':id/services')
+  @ApiOperation({ summary: 'Add a microservice to this product' })
+  addService(
+    @Param('id') id: string,
+    @Body() dto: CreateProductServiceDto,
+    @CurrentUser() user: RequestUser,
+    @Ip() ip: string,
+  ) {
+    return this.productServicesService.addService(id, dto, user, ip);
+  }
+
+  @Get(':id/services')
+  @ApiOperation({ summary: 'List microservices for this product' })
+  listServices(@Param('id') id: string) {
+    return this.productServicesService.listServices(id);
+  }
+
+  @Get(':id/services/:serviceId')
+  @ApiOperation({ summary: 'Get microservice details with RBAC rules' })
+  getService(
+    @Param('id') id: string,
+    @Param('serviceId') serviceId: string,
+  ) {
+    return this.productServicesService.getService(id, serviceId);
+  }
+
+  @Put(':id/services/:serviceId')
+  @ApiOperation({ summary: 'Update a microservice' })
+  updateService(
+    @Param('id') id: string,
+    @Param('serviceId') serviceId: string,
+    @Body() dto: UpdateProductServiceDto,
+    @CurrentUser() user: RequestUser,
+    @Ip() ip: string,
+  ) {
+    return this.productServicesService.updateService(id, serviceId, dto, user, ip);
+  }
+
+  @Delete(':id/services/:serviceId')
+  @ApiOperation({ summary: 'Remove a microservice' })
+  removeService(
+    @Param('id') id: string,
+    @Param('serviceId') serviceId: string,
+    @CurrentUser() user: RequestUser,
+    @Ip() ip: string,
+  ) {
+    return this.productServicesService.removeService(id, serviceId, user, ip);
+  }
+
+  // ─── Service Route Rules (RBAC) ──────────────────────
+
+  @Post(':id/services/:serviceId/rules')
+  @ApiOperation({ summary: 'Add an RBAC rule to a service' })
+  addRouteRule(
+    @Param('id') id: string,
+    @Param('serviceId') serviceId: string,
+    @Body() dto: CreateRouteRuleDto,
+    @CurrentUser() user: RequestUser,
+    @Ip() ip: string,
+  ) {
+    return this.productServicesService.addRouteRule(id, serviceId, dto, user, ip);
+  }
+
+  @Put(':id/services/:serviceId/rules/:ruleId')
+  @ApiOperation({ summary: 'Update an RBAC rule' })
+  updateRouteRule(
+    @Param('id') id: string,
+    @Param('serviceId') serviceId: string,
+    @Param('ruleId') ruleId: string,
+    @Body() dto: UpdateRouteRuleDto,
+    @CurrentUser() user: RequestUser,
+    @Ip() ip: string,
+  ) {
+    return this.productServicesService.updateRouteRule(id, serviceId, ruleId, dto, user, ip);
+  }
+
+  @Delete(':id/services/:serviceId/rules/:ruleId')
+  @ApiOperation({ summary: 'Delete an RBAC rule' })
+  deleteRouteRule(
+    @Param('id') id: string,
+    @Param('serviceId') serviceId: string,
+    @Param('ruleId') ruleId: string,
+    @CurrentUser() user: RequestUser,
+    @Ip() ip: string,
+  ) {
+    return this.productServicesService.deleteRouteRule(id, serviceId, ruleId, user, ip);
+  }
+
+  @Post(':id/services/:serviceId/sync')
+  @ApiOperation({ summary: 'Force re-sync APISIX route for a service' })
+  syncServiceRoute(
+    @Param('id') id: string,
+    @Param('serviceId') serviceId: string,
+    @CurrentUser() user: RequestUser,
+    @Ip() ip: string,
+  ) {
+    return this.productServicesService.getService(id, serviceId).then((service) =>
+      this.productServicesService.syncServiceRoute(service),
+    );
   }
 }

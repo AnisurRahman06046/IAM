@@ -35,6 +35,8 @@ Central IAM is a **B2B2C multi-tenant** identity platform that allows any organi
 - **Multi-tenancy** with organization-based isolation
 - **Role-Based Access Control (RBAC)** at both platform and product levels
 - **Automated product onboarding** — register a new product and get Keycloak clients, API gateway routes, and RBAC configured in one step
+- **Multi-service routing** — a single product can have multiple backend microservices, each with its own gateway route
+- **Gateway-level RBAC** — enforce role-based access at the API gateway (APISIX) before requests reach any backend
 - **Comprehensive audit logging** for compliance and debugging
 
 ```
@@ -74,7 +76,7 @@ Central IAM is a **B2B2C multi-tenant** identity platform that allows any organi
 | Component | Role |
 |-----------|------|
 | **Keycloak 26.5** | Identity Provider — manages users, organizations, roles, SSO, and OIDC tokens |
-| **APISIX 3.11** | API Gateway — JWT validation, rate limiting, CORS, and header injection via Lua |
+| **APISIX 3.11** | API Gateway — JWT validation, rate limiting, CORS, header injection, and gateway-level RBAC via Lua |
 | **Auth Service** | NestJS backend — registration, token exchange, tenant/user/product management |
 | **Admin Portal** | React admin UI — product onboarding, tenant management, audit logs |
 | **PostgreSQL** | Persistent storage for Keycloak + Auth Service |
@@ -130,13 +132,33 @@ Products never handle credentials. APISIX validates JWTs and injects user contex
 - Per-product client role CRUD with composite support
 - APISIX route config management (view, edit, toggle)
 
+### Multi-Service Routing
+- **Multiple microservices per product** — each with its own host, port, and base path
+- Each service gets a dedicated APISIX route with JWT validation and header injection
+- Automatic route ID generation: `product-{slug}-svc-{service-slug}`
+- URL pattern: `/api/{product-prefix}{basePath}/*` (e.g., `/api/visa/applications/*`)
+- Backward compatible — legacy single-backend products continue working unchanged
+- Services managed via Admin Portal or API (CRUD + sync)
+
+### Gateway-Level RBAC
+- **Role enforcement at the API gateway** — unauthorized requests blocked before reaching backends
+- Per-service RBAC rules with path patterns, HTTP methods, and required roles
+- **Match types**: `any` (user needs ANY of the required roles) or `all` (user needs ALL)
+- **`platform_admin` bypass** — admins always pass gateway RBAC
+- **Default-deny** — when rules exist, any request not matching a rule gets 403
+- **Open services** — services with zero rules allow all authenticated requests
+- Path pattern syntax: `*` matches one segment, `**` matches multiple
+- Rules embedded as Lua tables, regenerated on every change
+- Input sanitization prevents Lua injection in path patterns
+
 ### API Gateway (APISIX)
 - JWT validation via `openid-connect` plugin
 - Lua-based header injection (`serverless-pre-function`)
+- Gateway-level RBAC enforcement via Lua (per-service configurable rules)
 - Per-route rate limiting
 - CORS handling
 - Request ID tracking
-- Route enable/disable per product
+- Route enable/disable per product/service
 
 ### Audit & Monitoring
 - Comprehensive audit logging for all sensitive operations
@@ -147,7 +169,8 @@ Products never handle credentials. APISIX validates JWTs and injects user contex
 ### Admin Portal
 - React + Ant Design web application for platform administrators
 - Dashboard with platform statistics
-- Product management with role editor and route configurator
+- Product management with role editor, route configurator, and microservice manager
+- Microservice management: add/remove services, configure RBAC rules, sync routes
 - Tenant management with user listing
 - Audit log viewer with filters
 
@@ -302,10 +325,10 @@ IAM/
 │   │   │   ├── auth/            # Public auth endpoints (register, login, password reset)
 │   │   │   ├── tenants/         # Tenant CRUD + activation/deactivation
 │   │   │   ├── users/           # User management within tenants
-│   │   │   ├── products/        # Product onboarding + role + route management
+│   │   │   ├── products/        # Product + service + RBAC rule management
 │   │   │   ├── platform/        # Platform stats, audit logs, user search
 │   │   │   ├── keycloak/        # Keycloak Admin API client (30+ methods)
-│   │   │   ├── gateway/         # APISIX Admin API client
+│   │   │   ├── gateway/         # APISIX Admin API client + Lua RBAC engine
 │   │   │   ├── audit/           # Audit logging service
 │   │   │   ├── redis/           # Redis service (OTP, rate limiting)
 │   │   │   ├── database/        # Entities, migrations, seeds
@@ -313,7 +336,7 @@ IAM/
 │   │   │   └── config/          # Environment validation + config
 │   │   └── .env
 │   │
-│   └── admin-portal/            # React admin UI (port 3002)
+│   └── admin-portal/            # React admin UI (port 5174)
 │       └── src/
 │           ├── auth/            # PKCE auth context
 │           ├── api/             # API client layer
@@ -321,9 +344,14 @@ IAM/
 │           └── layouts/         # Admin layout with sidebar
 │
 ├── dummy-products/              # Reference implementation for integration
-│   ├── doer-visa-api/           # Sample Express backend (port 4001)
+│   ├── visa-mgmt/               # Visa Management API (port 4001)
+│   ├── doc-mgmt/                # Document Management API (port 4002)
+│   ├── doer-visa-api/           # Legacy sample Express backend (port 4003)
 │   ├── doer-visa-frontend/      # Sample React frontend (port 5173)
-│   └── e2e-test.sh             # 13 E2E integration tests
+│   └── e2e-test.sh             # E2E integration tests
+│
+├── postman/
+│   └── Doer-IAM.postman_collection.json  # API collection (49 endpoints)
 │
 ├── themes/
 │   └── keycloakify/             # Login page themes (customizable per product)
@@ -399,7 +427,7 @@ npm run dev
 
 - Keycloak Admin: http://localhost:8080 (`admin/admin`)
 - Auth Service Swagger: http://localhost:3001/api/docs
-- Admin Portal: http://localhost:3002
+- Admin Portal: http://localhost:5174
 - APISIX Gateway: http://localhost:9080
 - Grafana: http://localhost:3000 (`admin/admin`)
 
@@ -413,7 +441,7 @@ npm run dev
 |---------|------|---------|
 | Keycloak | 8080 | Identity provider admin + OIDC endpoints |
 | Auth Service | 3001 | Registration, tenants, users, products API |
-| Admin Portal | 3002 | Platform administration UI |
+| Admin Portal | 5174 | Platform administration UI |
 | APISIX Gateway | 9080 | API gateway (all product traffic) |
 | APISIX Admin | 9092 | Gateway management API |
 | PostgreSQL | 5432 | Database |
@@ -421,7 +449,9 @@ npm run dev
 | etcd | 2379 | APISIX configuration store |
 | Prometheus | 9090 | Metrics collection |
 | Grafana | 3000 | Monitoring dashboards |
-| Sample Product API | 4001 | Reference product backend |
+| Visa Management API | 4001 | Demo visa microservice |
+| Document Management API | 4002 | Demo document microservice |
+| Legacy Sample API | 4003 | Legacy single-backend demo |
 | Sample Product UI | 5173 | Reference product frontend |
 
 ---
@@ -504,6 +534,15 @@ All protected endpoints require a Bearer token. Responses follow the format:
 | PUT | `/api/admin/products/:id/route` | Update APISIX route config |
 | POST | `/api/admin/products/:id/route/toggle` | Enable/disable route |
 | GET | `/api/admin/products/:id/tenants` | List tenants for product |
+| POST | `/api/admin/products/:id/services` | Add microservice to product |
+| GET | `/api/admin/products/:id/services` | List product microservices |
+| GET | `/api/admin/products/:id/services/:sid` | Get service detail + rules |
+| PUT | `/api/admin/products/:id/services/:sid` | Update service (host, port) |
+| DELETE | `/api/admin/products/:id/services/:sid` | Remove service + APISIX route |
+| POST | `/api/admin/products/:id/services/:sid/rules` | Add RBAC rule |
+| PUT | `/api/admin/products/:id/services/:sid/rules/:rid` | Update RBAC rule |
+| DELETE | `/api/admin/products/:id/services/:sid/rules/:rid` | Delete RBAC rule |
+| POST | `/api/admin/products/:id/services/:sid/sync` | Force re-sync APISIX route |
 
 ### Platform (Requires `platform_admin`)
 
@@ -519,7 +558,7 @@ All protected endpoints require a Bearer token. Responses follow the format:
 
 | Application | Local URL | Purpose |
 |-------------|-----------|---------|
-| Admin Portal | http://localhost:3002 | Platform administration |
+| Admin Portal | http://localhost:5174 | Platform administration |
 | Sample Product Frontend | http://localhost:5173 | Reference product implementation |
 | Keycloak Account | http://localhost:8080/realms/doer/account | User self-service |
 | Swagger API Docs | http://localhost:3001/api/docs | Interactive API documentation |
@@ -529,6 +568,62 @@ All protected endpoints require a Bearer token. Responses follow the format:
 ---
 
 ## Release Notes
+
+### v2.0.0 — Multi-Service Routing & Gateway RBAC (March 2026)
+
+This release introduces multi-service routing and gateway-level RBAC enforcement, enabling products to have multiple backend microservices with fine-grained access control at the API gateway layer.
+
+#### Multi-Service Routing
+- **Multiple microservices per product**: A single product (e.g., "Doer Visa") can now have separate backend services for different concerns (e.g., Visa Management on port 4001, Document Management on port 4002)
+- **Automatic APISIX route creation**: Each service gets its own APISIX route with JWT validation and header injection, created automatically when the service is added
+- **URL pattern convention**: Routes follow `/api/{product-prefix}{basePath}/*` (e.g., `/api/visa/applications/*`, `/api/visa/documents/*`)
+- **Backward compatible**: Existing single-backend products continue working unchanged. When the first service is added to a legacy product, the legacy route is migrated automatically
+
+#### Gateway-Level RBAC
+- **Pre-backend enforcement**: RBAC rules are checked at the APISIX gateway via a Lua `serverless-pre-function`, blocking unauthorized requests before they reach any backend service
+- **Per-service rule configuration**: Each microservice has its own set of RBAC rules with path patterns, HTTP methods, and required client roles
+- **Match types**: Rules support `any` (OR — user needs any one of the required roles) and `all` (AND — user needs all required roles)
+- **`platform_admin` bypass**: Users with the `platform_admin` realm role always pass gateway RBAC regardless of rules
+- **Default-deny**: When RBAC rules exist for a service, any request not matching a rule gets `403 Forbidden`
+- **Open services**: Services with zero rules allow all authenticated requests through
+- **Glob-style path patterns**: `*` matches a single path segment, `**` matches multiple segments
+- **Input sanitization**: Path patterns are validated against `[a-zA-Z0-9/\-_*]` to prevent Lua injection
+
+#### New Database Entities
+- **`product_services`** table: Stores microservice definitions (name, slug, host, port, base_path, APISIX route ID, status)
+- **`service_route_rules`** table: Stores RBAC rules (path pattern, HTTP methods, required roles, match type, sort order)
+- TypeORM migration auto-runs on auth service startup
+
+#### New API Endpoints (9 endpoints)
+- `POST/GET /api/admin/products/:id/services` — Add/list microservices
+- `GET/PUT/DELETE /api/admin/products/:id/services/:sid` — Service CRUD
+- `POST /api/admin/products/:id/services/:sid/rules` — Add RBAC rule
+- `PUT/DELETE /api/admin/products/:id/services/:sid/rules/:rid` — Update/delete rule
+- `POST /api/admin/products/:id/services/:sid/sync` — Force re-sync APISIX route
+
+#### Admin Portal Updates
+- **Routing mode toggle** on product creation: "Single Backend" (legacy) vs "Multi-Service"
+- **Services tab** on product detail page: table of microservices with rule counts
+- **Add Service modal**: name, slug, host, port, base path
+- **RBAC Rule management**: add/edit/delete rules per service with path pattern, HTTP method checkboxes, required roles selector, match type toggle
+- **Sync button** per service to push updated Lua RBAC function to APISIX
+
+#### Demo Microservices
+- **visa-mgmt** (port 4001): Visa application CRUD — create, list, process, approve, reject, delete
+- **doc-mgmt** (port 4002): Document CRUD — upload, list, verify, reject, delete
+- Both services use in-memory stores, read APISIX headers (zero JWT logic), and apply org-scoped data isolation
+
+#### Postman Collection
+- Comprehensive Postman collection at `postman/Doer-IAM.postman_collection.json`
+- 49 endpoints across 7 folders: Authentication, Products, Tenants, Users, Platform, Visa Management, Document Management
+- Auto-saving test scripts (IDs saved as collection variables for sequential execution)
+
+#### Documentation Updates
+- Updated `docs/GETTING-STARTED.md` (v2.0) with multi-service setup steps, RBAC configuration, and Postman usage
+- Updated `SETUP-GUIDE.md` with Phases 3–7 covering auth service, admin portal, multi-service routing, demo microservices, and testing
+- Updated project structure and service ports references
+
+---
 
 ### v1.0.0 — Initial Release (February 2026)
 
@@ -643,7 +738,10 @@ The first complete release of Central IAM, delivering a fully functional central
 | [IMPLEMENTATION-PLAN.md](./IMPLEMENTATION-PLAN.md) | Phase-by-phase build plan with checklists |
 | [USER-MANUAL.md](./USER-MANUAL.md) | Setup guide, VPS deployment, API reference with payloads |
 | [USE-CASES.md](./USE-CASES.md) | Business use cases and acceptance criteria |
-| [SETUP-GUIDE.md](./SETUP-GUIDE.md) | Detailed installation and configuration guide |
+| [SETUP-GUIDE.md](./SETUP-GUIDE.md) | Detailed installation and configuration reference |
+| [docs/GETTING-STARTED.md](./docs/GETTING-STARTED.md) | Quick-start guide for local development |
+| [docs/INTEGRATION-GUIDE.md](./docs/INTEGRATION-GUIDE.md) | Developer integration guide for new products |
+| [Postman Collection](./postman/Doer-IAM.postman_collection.json) | 49 API endpoints with auto-saving variables |
 | [Swagger UI](http://localhost:3001/api/docs) | Interactive API documentation (when running) |
 
 ---

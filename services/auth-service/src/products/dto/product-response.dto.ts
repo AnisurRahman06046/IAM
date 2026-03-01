@@ -16,6 +16,7 @@ export class ProductResponseDto {
   kcBackendClientId: string | null;
   apisixRouteId: string | null;
   status: string;
+  servicesCount: number;
   createdAt: Date;
   updatedAt: Date;
 
@@ -32,6 +33,7 @@ export class ProductResponseDto {
     dto.kcBackendClientId = product.kcBackendClientId;
     dto.apisixRouteId = product.apisixRouteId;
     dto.status = product.status;
+    dto.servicesCount = product.services?.length ?? 0;
     dto.createdAt = product.createdAt;
     dto.updatedAt = product.updatedAt;
     // EXCLUDED: kcPublicClientUuid, kcBackendClientUuid, kcBackendClientSecret

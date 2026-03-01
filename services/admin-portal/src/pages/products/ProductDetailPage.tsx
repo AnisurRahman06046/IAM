@@ -12,16 +12,20 @@ import {
   Space,
   Table,
   Input,
+  InputNumber,
   Modal,
   Form,
-  Switch,
   Select,
+  Checkbox,
 } from "antd";
+import { PlusOutlined, SyncOutlined, DeleteOutlined } from "@ant-design/icons";
 import {
   productsApi,
   type Product,
   type ClientRole,
   type Tenant,
+  type ProductServiceDef,
+  type RouteRule,
 } from "../../api/products";
 
 const { Title, Text } = Typography;
@@ -33,6 +37,7 @@ export function ProductDetailPage() {
   const [roles, setRoles] = useState<ClientRole[]>([]);
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [routeConfig, setRouteConfig] = useState<Record<string, unknown> | null>(null);
+  const [services, setServices] = useState<ProductServiceDef[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchProduct = () => {
@@ -43,12 +48,14 @@ export function ProductDetailPage() {
       productsApi.getRoles(id).catch(() => []),
       productsApi.getTenants(id).catch(() => []),
       productsApi.getRoute(id).catch(() => null),
+      productsApi.getServices(id).catch(() => []),
     ])
-      .then(([p, r, t, route]) => {
+      .then(([p, r, t, route, svcs]) => {
         setProduct(p);
         setRoles(r);
         setTenants(t);
         setRouteConfig(route);
+        setServices(svcs);
       })
       .catch((err) => message.error(err.message))
       .finally(() => setLoading(false));
@@ -82,6 +89,18 @@ export function ProductDetailPage() {
             ),
           },
           {
+            key: "services",
+            label: `Services (${services.length})`,
+            children: (
+              <ServicesTab
+                productId={product.id}
+                services={services}
+                roles={roles}
+                onRefresh={fetchProduct}
+              />
+            ),
+          },
+          {
             key: "roles",
             label: "Roles",
             children: (
@@ -100,6 +119,7 @@ export function ProductDetailPage() {
                 productId={product.id}
                 config={routeConfig}
                 hasRoute={!!product.apisixRouteId}
+                services={services}
                 onRefresh={fetchProduct}
               />
             ),
@@ -164,6 +184,9 @@ function OverviewTab({
         <Descriptions.Item label="APISIX Route">
           {product.apisixRouteId || "-"}
         </Descriptions.Item>
+        <Descriptions.Item label="Services">
+          {product.servicesCount || 0}
+        </Descriptions.Item>
         <Descriptions.Item label="Created">
           {new Date(product.createdAt).toLocaleString()}
         </Descriptions.Item>
@@ -178,6 +201,328 @@ function OverviewTab({
           </Button>
         </Popconfirm>
       )}
+    </>
+  );
+}
+
+// ─── Services Tab ────────────────────────────────────────
+
+function ServicesTab({
+  productId,
+  services,
+  roles,
+  onRefresh,
+}: {
+  productId: string;
+  services: ProductServiceDef[];
+  roles: ClientRole[];
+  onRefresh: () => void;
+}) {
+  const [showAddService, setShowAddService] = useState(false);
+  const [expandedService, setExpandedService] = useState<string | null>(null);
+  const [serviceDetail, setServiceDetail] = useState<ProductServiceDef | null>(null);
+  const [showAddRule, setShowAddRule] = useState(false);
+  const [serviceForm] = Form.useForm();
+  const [ruleForm] = Form.useForm();
+
+  const permissionsList = roles.filter((r) => !r.composite);
+
+  const handleAddService = async (values: any) => {
+    try {
+      const basePath = values.basePath.startsWith("/") ? values.basePath : `/${values.basePath}`;
+      await productsApi.addService(productId, { ...values, basePath });
+      message.success(`Service "${values.name}" added`);
+      setShowAddService(false);
+      serviceForm.resetFields();
+      onRefresh();
+    } catch (err: unknown) {
+      message.error((err as Error).message);
+    }
+  };
+
+  const handleDeleteService = async (serviceId: string) => {
+    try {
+      await productsApi.deleteService(productId, serviceId);
+      message.success("Service removed");
+      if (expandedService === serviceId) {
+        setExpandedService(null);
+        setServiceDetail(null);
+      }
+      onRefresh();
+    } catch (err: unknown) {
+      message.error((err as Error).message);
+    }
+  };
+
+  const handleSyncRoute = async (serviceId: string) => {
+    try {
+      await productsApi.syncServiceRoute(productId, serviceId);
+      message.success("Route synced");
+    } catch (err: unknown) {
+      message.error((err as Error).message);
+    }
+  };
+
+  const loadServiceDetail = async (serviceId: string) => {
+    if (expandedService === serviceId) {
+      setExpandedService(null);
+      setServiceDetail(null);
+      return;
+    }
+    try {
+      const detail = await productsApi.getServiceDetail(productId, serviceId);
+      setServiceDetail(detail);
+      setExpandedService(serviceId);
+    } catch (err: unknown) {
+      message.error((err as Error).message);
+    }
+  };
+
+  const handleAddRule = async (values: any) => {
+    if (!expandedService) return;
+    try {
+      await productsApi.addRule(productId, expandedService, {
+        ...values,
+        httpMethods: values.httpMethods,
+        sortOrder: values.sortOrder ?? 0,
+      });
+      message.success("Rule added");
+      setShowAddRule(false);
+      ruleForm.resetFields();
+      // Reload service detail
+      const detail = await productsApi.getServiceDetail(productId, expandedService);
+      setServiceDetail(detail);
+      onRefresh();
+    } catch (err: unknown) {
+      message.error((err as Error).message);
+    }
+  };
+
+  const handleDeleteRule = async (serviceId: string, ruleId: string) => {
+    try {
+      await productsApi.deleteRule(productId, serviceId, ruleId);
+      message.success("Rule deleted");
+      const detail = await productsApi.getServiceDetail(productId, serviceId);
+      setServiceDetail(detail);
+      onRefresh();
+    } catch (err: unknown) {
+      message.error((err as Error).message);
+    }
+  };
+
+  const serviceColumns = [
+    {
+      title: "Name",
+      dataIndex: "name",
+      key: "name",
+      render: (v: string, record: ProductServiceDef) => (
+        <a onClick={() => loadServiceDetail(record.id)}>{v}</a>
+      ),
+    },
+    { title: "Slug", dataIndex: "slug", key: "slug", render: (v: string) => <Text code>{v}</Text> },
+    {
+      title: "Endpoint",
+      key: "endpoint",
+      render: (_: unknown, record: ProductServiceDef) => `${record.host}:${record.port}${record.basePath}`,
+    },
+    { title: "Rules", dataIndex: "ruleCount", key: "ruleCount", render: (v: number) => v ?? 0 },
+    {
+      title: "Status",
+      dataIndex: "status",
+      key: "status",
+      render: (s: string) => <Tag color={s === "active" ? "green" : "default"}>{s}</Tag>,
+    },
+    {
+      title: "Actions",
+      key: "actions",
+      width: 180,
+      render: (_: unknown, record: ProductServiceDef) => (
+        <Space>
+          <Button size="small" icon={<SyncOutlined />} onClick={() => handleSyncRoute(record.id)}>Sync</Button>
+          <Popconfirm title={`Delete service "${record.name}"?`} onConfirm={() => handleDeleteService(record.id)}>
+            <Button size="small" danger>Delete</Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ];
+
+  const ruleColumns = [
+    { title: "Pattern", dataIndex: "pathPattern", key: "pathPattern", render: (v: string) => <Text code>{v}</Text> },
+    {
+      title: "Methods",
+      dataIndex: "httpMethods",
+      key: "httpMethods",
+      render: (methods: string[]) => methods.map((m) => <Tag key={m} color="blue">{m}</Tag>),
+    },
+    {
+      title: "Required Roles",
+      dataIndex: "requiredRoles",
+      key: "requiredRoles",
+      render: (r: string[]) => r.map((name) => <Tag key={name} color="orange">{name}</Tag>),
+    },
+    {
+      title: "Match",
+      dataIndex: "matchType",
+      key: "matchType",
+      render: (v: string) => <Tag>{v.toUpperCase()}</Tag>,
+    },
+    { title: "Order", dataIndex: "sortOrder", key: "sortOrder" },
+    { title: "Description", dataIndex: "description", key: "description", render: (v: string) => v || "-" },
+    {
+      title: "Actions",
+      key: "actions",
+      width: 80,
+      render: (_: unknown, record: RouteRule) => (
+        <Popconfirm title="Delete this rule?" onConfirm={() => handleDeleteRule(record.serviceId, record.id)}>
+          <Button size="small" danger icon={<DeleteOutlined />} />
+        </Popconfirm>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <Space style={{ marginBottom: 16 }}>
+        <Button type="primary" icon={<PlusOutlined />} onClick={() => setShowAddService(true)}>
+          Add Service
+        </Button>
+      </Space>
+
+      {services.length === 0 ? (
+        <Text type="secondary">
+          No microservices configured. This product uses single-backend routing.
+          Add a service to enable multi-service routing with gateway-level RBAC.
+        </Text>
+      ) : (
+        <Table
+          dataSource={services}
+          columns={serviceColumns}
+          rowKey="id"
+          pagination={false}
+          size="small"
+        />
+      )}
+
+      {/* Expanded service detail with rules */}
+      {expandedService && serviceDetail && (
+        <div style={{
+          marginTop: 24,
+          background: "#fafafa",
+          borderRadius: 8,
+          padding: 16,
+          border: "1px solid #e5e7eb",
+        }}>
+          <Space style={{ marginBottom: 12 }}>
+            <Title level={5} style={{ margin: 0 }}>
+              RBAC Rules for "{serviceDetail.name}"
+            </Title>
+            <Button icon={<PlusOutlined />} onClick={() => setShowAddRule(true)}>
+              Add Rule
+            </Button>
+          </Space>
+
+          {serviceDetail.rules && serviceDetail.rules.length > 0 ? (
+            <Table
+              dataSource={serviceDetail.rules}
+              columns={ruleColumns}
+              rowKey="id"
+              pagination={false}
+              size="small"
+            />
+          ) : (
+            <Text type="secondary">
+              No RBAC rules configured. All authenticated requests will pass through (open service).
+              Add rules to enable default-deny RBAC.
+            </Text>
+          )}
+        </div>
+      )}
+
+      {/* Add Service Modal */}
+      <Modal
+        title="Add Microservice"
+        open={showAddService}
+        onCancel={() => setShowAddService(false)}
+        onOk={() => serviceForm.submit()}
+      >
+        <Form form={serviceForm} layout="vertical" onFinish={handleAddService}>
+          <Form.Item name="name" label="Service Name" rules={[{ required: true }]}>
+            <Input placeholder="e.g. Visa Management" />
+          </Form.Item>
+          <Form.Item
+            name="slug" label="Slug"
+            rules={[
+              { required: true },
+              { pattern: /^[a-z0-9]+(-[a-z0-9]+)*$/, message: "Lowercase alphanumeric with dashes" },
+            ]}
+          >
+            <Input placeholder="e.g. visa-mgmt" />
+          </Form.Item>
+          <Form.Item name="description" label="Description">
+            <Input placeholder="Optional description" />
+          </Form.Item>
+          <Form.Item name="host" label="Host" rules={[{ required: true }]} initialValue="localhost">
+            <Input placeholder="e.g. localhost" />
+          </Form.Item>
+          <Form.Item name="port" label="Port" rules={[{ required: true }]}>
+            <InputNumber placeholder="e.g. 4001" min={1} max={65535} style={{ width: "100%" }} />
+          </Form.Item>
+          <Form.Item
+            name="basePath" label="Base Path"
+            rules={[
+              { required: true },
+              { pattern: /^\/[a-z0-9\-_/]*$/, message: "Must start with / and contain only lowercase alphanumerics, dashes, underscores" },
+            ]}
+          >
+            <Input placeholder="e.g. /applications" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* Add Rule Modal */}
+      <Modal
+        title="Add RBAC Rule"
+        open={showAddRule}
+        onCancel={() => setShowAddRule(false)}
+        onOk={() => ruleForm.submit()}
+        width={600}
+      >
+        <Form form={ruleForm} layout="vertical" onFinish={handleAddRule} initialValues={{ matchType: "any", sortOrder: 0 }}>
+          <Form.Item
+            name="pathPattern" label="Path Pattern"
+            rules={[{ required: true }]}
+            extra="Use * for single segment, ** for any depth. e.g. /, /*, /*/approve"
+          >
+            <Input placeholder="e.g. / or /* or /*/approve" />
+          </Form.Item>
+          <Form.Item name="httpMethods" label="HTTP Methods" rules={[{ required: true }]}>
+            <Checkbox.Group options={["GET", "POST", "PUT", "DELETE", "PATCH"]} />
+          </Form.Item>
+          <Form.Item name="requiredRoles" label="Required Roles" rules={[{ required: true }]}>
+            <Select
+              mode="multiple"
+              placeholder="Select roles that grant access"
+              options={[
+                ...permissionsList.map((p) => ({ label: p.name, value: p.name })),
+                ...roles.filter((r) => r.composite).map((r) => ({ label: `${r.name} (role)`, value: r.name })),
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="matchType" label="Match Type">
+            <Select options={[
+              { label: "ANY (user needs at least one role)", value: "any" },
+              { label: "ALL (user needs every role)", value: "all" },
+            ]} />
+          </Form.Item>
+          <Form.Item name="description" label="Description">
+            <Input placeholder="Optional description" />
+          </Form.Item>
+          <Form.Item name="sortOrder" label="Sort Order (lower = higher priority)">
+            <InputNumber min={0} style={{ width: "100%" }} />
+          </Form.Item>
+        </Form>
+      </Modal>
     </>
   );
 }
@@ -379,11 +724,13 @@ function RouteTab({
   productId,
   config,
   hasRoute,
+  services,
   onRefresh,
 }: {
   productId: string;
   config: Record<string, unknown> | null;
   hasRoute: boolean;
+  services: ProductServiceDef[];
   onRefresh: () => void;
 }) {
   const handleToggle = async () => {
@@ -396,27 +743,52 @@ function RouteTab({
     }
   };
 
-  if (!hasRoute) {
+  if (!hasRoute && services.length === 0) {
     return <Text type="secondary">No APISIX route configured for this product.</Text>;
   }
 
   return (
     <>
-      <Space style={{ marginBottom: 16 }}>
-        <Button onClick={handleToggle}>Toggle Route</Button>
-      </Space>
-      <pre
-        style={{
-          background: "#f5f5f5",
-          padding: 16,
-          borderRadius: 6,
-          overflow: "auto",
-          maxHeight: 500,
-          fontSize: 12,
-        }}
-      >
-        {JSON.stringify(config, null, 2)}
-      </pre>
+      {hasRoute && (
+        <>
+          <Title level={5}>Legacy Single-Backend Route</Title>
+          <Space style={{ marginBottom: 16 }}>
+            <Button onClick={handleToggle}>Toggle Route</Button>
+          </Space>
+          <pre
+            style={{
+              background: "#f5f5f5",
+              padding: 16,
+              borderRadius: 6,
+              overflow: "auto",
+              maxHeight: 500,
+              fontSize: 12,
+            }}
+          >
+            {JSON.stringify(config, null, 2)}
+          </pre>
+        </>
+      )}
+
+      {services.length > 0 && (
+        <>
+          <Title level={5} style={{ marginTop: hasRoute ? 24 : 0 }}>Service Routes</Title>
+          <Text type="secondary" style={{ display: "block", marginBottom: 12 }}>
+            Each microservice has its own APISIX route with gateway-level RBAC.
+            Use the Services tab to manage routes and rules.
+          </Text>
+          {services.map((svc) => (
+            <div key={svc.id} style={{ marginBottom: 8 }}>
+              <Tag color="blue">{svc.name}</Tag>
+              <Text code>{svc.apisixRouteId}</Text>
+              <Text type="secondary" style={{ marginLeft: 8 }}>
+                → {svc.host}:{svc.port}{svc.basePath}
+              </Text>
+              <Tag style={{ marginLeft: 8 }}>{svc.ruleCount ?? 0} rules</Tag>
+            </div>
+          ))}
+        </>
+      )}
     </>
   );
 }

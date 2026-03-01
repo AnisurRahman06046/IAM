@@ -4,7 +4,7 @@ import { parseUser } from "./middleware/parse-user.js";
 import { applicationRoutes } from "./routes/applications.js";
 
 const app = express();
-const PORT = process.env.PORT || 4001;
+const PORT = process.env.PORT || 4003;
 
 app.use(cors());
 app.use(express.json());

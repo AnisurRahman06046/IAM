@@ -11,6 +11,7 @@ import { AuditService } from '../audit/audit.service';
 import { ActorType } from '../database/entities/audit-log.entity';
 import { RequestUser } from '../common/interfaces/jwt-payload.interface';
 import { ConflictException, NotFoundException } from '../common/exceptions/domain-exceptions';
+import { ProductService as ProductServiceEntity } from '../database/entities/product-service.entity';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 
@@ -29,6 +30,8 @@ export class ProductsService {
     private readonly tenantRepo: Repository<Tenant>,
     @InjectRepository(RegistrationConfig)
     private readonly regConfigRepo: Repository<RegistrationConfig>,
+    @InjectRepository(ProductServiceEntity)
+    private readonly serviceRepo: Repository<ProductServiceEntity>,
     private readonly keycloak: KeycloakAdminService,
     private readonly gateway: GatewayService,
     private readonly audit: AuditService,
@@ -167,9 +170,9 @@ export class ProductsService {
         }
       }
 
-      // Create APISIX route
+      // Create APISIX route (legacy single-backend mode, only if no services provided)
       let apisixRouteId: string | undefined;
-      if (dto.backendUrl && dto.backendPort) {
+      if (!dto.services?.length && dto.backendUrl && dto.backendPort) {
         try {
           const routeId = `product-${dto.slug}`;
           const kcBaseUrl = this.kcBaseUrl;
@@ -205,6 +208,42 @@ export class ProductsService {
           apisixRouteId,
         }),
       );
+
+      // 7b. Create microservice routes if services[] provided
+      if (dto.services?.length) {
+        for (const svcDto of dto.services) {
+          try {
+            const svcRouteId = `product-${dto.slug}-svc-${svcDto.slug}`;
+            const svc = this.serviceRepo.create({
+              productId: product.id,
+              name: svcDto.name,
+              slug: svcDto.slug,
+              description: svcDto.description,
+              host: svcDto.host,
+              port: svcDto.port,
+              basePath: svcDto.basePath,
+              apisixRouteId: svcRouteId,
+            });
+            const savedSvc = await this.serviceRepo.save(svc);
+            // Create APISIX route for this service (no rules yet)
+            const svcRouteConfig = this.gateway.buildServiceRouteConfig({
+              productSlug: dto.slug,
+              serviceSlug: svcDto.slug,
+              basePath: svcDto.basePath,
+              serviceHost: svcDto.host,
+              servicePort: svcDto.port,
+              kcDiscovery: `${this.kcBaseUrl}/realms/doer/.well-known/openid-configuration`,
+              oidcClientId: backendClientId,
+              oidcClientSecret: backendSecret,
+              rules: [],
+            });
+            await this.gateway.upsertRoute(svcRouteId, svcRouteConfig);
+            this.logger.log(`Created service route ${svcRouteId} for ${savedSvc.name}`);
+          } catch (err) {
+            this.logger.warn(`Could not create service '${svcDto.slug}': ${(err as Error).message}`);
+          }
+        }
+      }
 
       // 8. Create registration config for self-registration
       try {
@@ -255,11 +294,11 @@ export class ProductsService {
   }
 
   async findAll(): Promise<Product[]> {
-    return this.productRepo.find({ order: { createdAt: 'DESC' } });
+    return this.productRepo.find({ relations: ['services'], order: { createdAt: 'DESC' } });
   }
 
   async findOne(id: string): Promise<Product> {
-    const product = await this.productRepo.findOneBy({ id });
+    const product = await this.productRepo.findOne({ where: { id }, relations: ['services'] });
     if (!product) throw new NotFoundException('Product', id);
     return product;
   }
@@ -296,12 +335,24 @@ export class ProductsService {
     product.status = ProductStatus.INACTIVE;
     const updated = await this.productRepo.save(product);
 
-    // Disable APISIX route if it exists
+    // Disable APISIX route if it exists (legacy single-backend)
     if (product.apisixRouteId) {
       try {
         await this.gateway.setRouteStatus(product.apisixRouteId, false);
       } catch (err) {
         this.logger.warn(`Could not disable route: ${(err as Error).message}`);
+      }
+    }
+
+    // Disable all microservice APISIX routes
+    const services = await this.serviceRepo.findBy({ productId: id });
+    for (const svc of services) {
+      if (svc.apisixRouteId) {
+        try {
+          await this.gateway.setRouteStatus(svc.apisixRouteId, false);
+        } catch (err) {
+          this.logger.warn(`Could not disable service route ${svc.apisixRouteId}: ${(err as Error).message}`);
+        }
       }
     }
 

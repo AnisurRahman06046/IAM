@@ -1,0 +1,1063 @@
+{
+  "info": {
+    "name": "Doer IAM Platform",
+    "description": "Complete API collection for Doer IAM — Central Auth Service + Dummy Microservices.\n\n## Setup\n1. Import this collection\n2. Set environment variables (see Variables tab)\n3. Run \"Get Platform Admin Token\" first\n4. Then create a product, tenant, etc.\n\n## Auth Flow\nAll protected endpoints use Bearer tokens. Use the token requests to get tokens for different user types.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "auth_service_url", "value": "http://localhost:3001" },
+    { "key": "keycloak_url", "value": "http://localhost:8080" },
+    { "key": "apisix_url", "value": "http://localhost:9080" },
+    { "key": "realm", "value": "doer" },
+    { "key": "admin_client_id", "value": "doer-admin" },
+    { "key": "product_client_id", "value": "doer-visa" },
+    { "key": "admin_token", "value": "" },
+    { "key": "tenant_admin_token", "value": "" },
+    { "key": "product_id", "value": "" },
+    { "key": "tenant_id", "value": "" },
+    { "key": "service_visa_id", "value": "" },
+    { "key": "service_doc_id", "value": "" },
+    { "key": "rule_id", "value": "" },
+    { "key": "user_id", "value": "" },
+    { "key": "application_id", "value": "" },
+    { "key": "document_id", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "0. Authentication (Tokens)",
+      "description": "Get tokens for different user types. Run these first.",
+      "item": [
+        {
+          "name": "Get Platform Admin Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.access_token) {",
+                  "  pm.collectionVariables.set('admin_token', json.access_token);",
+                  "  pm.collectionVariables.set('admin_refresh_token', json.refresh_token);",
+                  "  console.log('Admin token saved');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "url": "{{keycloak_url}}/realms/{{realm}}/protocol/openid-connect/token",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "grant_type", "value": "password" },
+                { "key": "client_id", "value": "{{admin_client_id}}" },
+                { "key": "username", "value": "platformadmin" },
+                { "key": "password", "value": "Test1234@pass" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Tenant Admin Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.access_token) {",
+                  "  pm.collectionVariables.set('tenant_admin_token', json.access_token);",
+                  "  console.log('Tenant admin token saved');",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "url": "{{keycloak_url}}/realms/{{realm}}/protocol/openid-connect/token",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "grant_type", "value": "password" },
+                { "key": "client_id", "value": "{{product_client_id}}" },
+                { "key": "username", "value": "admin@acme.com" },
+                { "key": "password", "value": "Test1234@pass" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Decode JWT (inspect token)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{keycloak_url}}/realms/{{realm}}/protocol/openid-connect/userinfo"
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Central Auth — Public (No Token)",
+      "description": "Public auth endpoints — registration, token exchange, password reset. No Bearer token needed.",
+      "item": [
+        {
+          "name": "Register User (Self-Registration)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{auth_service_url}}/auth/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product\": \"doer-visa\",\n  \"tenantAlias\": \"acme\",\n  \"email\": \"newuser@acme.com\",\n  \"phone\": \"+966501234567\",\n  \"password\": \"Test1234@pass\",\n  \"fullName\": \"New User\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Token Exchange (Auth Code → Tokens)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{auth_service_url}}/auth/token",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"AUTHORIZATION_CODE_HERE\",\n  \"codeVerifier\": \"PKCE_CODE_VERIFIER_HERE\",\n  \"redirectUri\": \"http://localhost:5173/callback\",\n  \"clientId\": \"doer-visa\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Refresh Token",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{auth_service_url}}/auth/refresh",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"REFRESH_TOKEN_HERE\",\n  \"clientId\": \"doer-visa\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{auth_service_url}}/auth/logout",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"REFRESH_TOKEN_HERE\",\n  \"clientId\": \"doer-visa\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Forgot Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{auth_service_url}}/auth/forgot-password",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"identifier\": \"user@acme.com\",\n  \"product\": \"doer-visa\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Reset Password (with OTP)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{auth_service_url}}/auth/reset-password",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"+966501234567\",\n  \"otp\": \"123456\",\n  \"newPassword\": \"NewPass1234@\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Validate Invitation Token",
+          "request": {
+            "method": "GET",
+            "url": "{{auth_service_url}}/auth/invite/INVITATION_TOKEN_HERE"
+          }
+        },
+        {
+          "name": "Accept Invitation",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{auth_service_url}}/auth/accept-invite",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"INVITATION_TOKEN_HERE\",\n  \"fullName\": \"Invited User\",\n  \"phone\": \"+966509876543\",\n  \"password\": \"Test1234@pass\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Central Auth — Products (platform_admin)",
+      "description": "Product management — create products, manage roles, configure microservice routes + RBAC rules.\n\nRequires: platform_admin token.",
+      "item": [
+        {
+          "name": "Product CRUD",
+          "item": [
+            {
+              "name": "Create Product (Multi-Service)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "var json = pm.response.json();",
+                      "if (json.data && json.data.id) {",
+                      "  pm.collectionVariables.set('product_id', json.data.id);",
+                      "  console.log('Product ID saved:', json.data.id);",
+                      "} else if (json.id) {",
+                      "  pm.collectionVariables.set('product_id', json.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Doer Visa\",\n  \"slug\": \"doer-visa\",\n  \"description\": \"Visa processing platform\",\n  \"frontendUrl\": \"http://localhost:5173\",\n  \"permissions\": [\n    { \"name\": \"apply_visa\", \"description\": \"Submit new visa applications\" },\n    { \"name\": \"view_applications\", \"description\": \"View visa applications\" },\n    { \"name\": \"process_visa\", \"description\": \"Process visa applications\" },\n    { \"name\": \"approve_visa\", \"description\": \"Approve or reject applications\" },\n    { \"name\": \"manage_all\", \"description\": \"Full access to all operations\" }\n  ],\n  \"roles\": [\n    { \"name\": \"applicant\", \"description\": \"Can apply and view own\", \"permissions\": [\"apply_visa\", \"view_applications\"] },\n    { \"name\": \"officer\", \"description\": \"Can process and approve\", \"permissions\": [\"view_applications\", \"process_visa\", \"approve_visa\"] },\n    { \"name\": \"admin\", \"description\": \"Full access\", \"permissions\": [\"apply_visa\", \"view_applications\", \"process_visa\", \"approve_visa\", \"manage_all\"] }\n  ],\n  \"defaultRole\": \"applicant\",\n  \"services\": [\n    {\n      \"name\": \"Visa Management\",\n      \"slug\": \"visa-mgmt\",\n      \"description\": \"Handles visa application CRUD\",\n      \"host\": \"localhost\",\n      \"port\": 4001,\n      \"basePath\": \"/applications\"\n    },\n    {\n      \"name\": \"Document Management\",\n      \"slug\": \"doc-mgmt\",\n      \"description\": \"Handles document upload and verification\",\n      \"host\": \"localhost\",\n      \"port\": 4002,\n      \"basePath\": \"/documents\"\n    }\n  ]\n}"
+                }
+              }
+            },
+            {
+              "name": "List Products",
+              "request": {
+                "method": "GET",
+                "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+                "url": "{{auth_service_url}}/api/admin/products"
+              }
+            },
+            {
+              "name": "Get Product Detail",
+              "request": {
+                "method": "GET",
+                "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}"
+              }
+            },
+            {
+              "name": "Update Product",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"description\": \"Updated description\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Deactivate Product",
+              "request": {
+                "method": "DELETE",
+                "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Client Roles",
+          "item": [
+            {
+              "name": "List Roles",
+              "request": {
+                "method": "GET",
+                "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/roles"
+              }
+            },
+            {
+              "name": "Create Permission",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/roles",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"upload_document\",\n  \"description\": \"Can upload documents\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Create Composite Role",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/roles",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"document_manager\",\n  \"description\": \"Can manage documents\",\n  \"composite\": true\n}"
+                }
+              }
+            },
+            {
+              "name": "Add Composites to Role",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/roles/document_manager/composites",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"roleNames\": [\"upload_document\", \"view_applications\"]\n}"
+                }
+              }
+            },
+            {
+              "name": "Get Composites of Role",
+              "request": {
+                "method": "GET",
+                "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/roles/admin/composites"
+              }
+            },
+            {
+              "name": "Delete Role",
+              "request": {
+                "method": "DELETE",
+                "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/roles/upload_document"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Microservices",
+          "item": [
+            {
+              "name": "List Services",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "var json = pm.response.json();",
+                      "var data = json.data || json;",
+                      "if (Array.isArray(data) && data.length > 0) {",
+                      "  pm.collectionVariables.set('service_visa_id', data[0].id);",
+                      "  if (data.length > 1) pm.collectionVariables.set('service_doc_id', data[1].id);",
+                      "  console.log('Service IDs saved');",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services"
+              }
+            },
+            {
+              "name": "Add Service",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "var json = pm.response.json();",
+                      "var data = json.data || json;",
+                      "if (data && data.id) {",
+                      "  console.log('New service ID:', data.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Payment Service\",\n  \"slug\": \"payment\",\n  \"description\": \"Handles payment processing\",\n  \"host\": \"localhost\",\n  \"port\": 4003,\n  \"basePath\": \"/payments\"\n}"
+                }
+              }
+            },
+            {
+              "name": "Get Service Detail",
+              "request": {
+                "method": "GET",
+                "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services/{{service_visa_id}}"
+              }
+            },
+            {
+              "name": "Update Service (host/port)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services/{{service_visa_id}}",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"host\": \"localhost\",\n  \"port\": 4001\n}"
+                }
+              }
+            },
+            {
+              "name": "Force Sync Route",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services/{{service_visa_id}}/sync"
+              }
+            },
+            {
+              "name": "Delete Service",
+              "request": {
+                "method": "DELETE",
+                "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services/{{service_doc_id}}"
+              }
+            }
+          ]
+        },
+        {
+          "name": "RBAC Rules",
+          "item": [
+            {
+              "name": "Add Rule — POST / requires apply_visa",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "var json = pm.response.json();",
+                      "var data = json.data || json;",
+                      "if (data && data.id) {",
+                      "  pm.collectionVariables.set('rule_id', data.id);",
+                      "  console.log('Rule ID saved:', data.id);",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services/{{service_visa_id}}/rules",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"pathPattern\": \"/\",\n  \"httpMethods\": [\"POST\"],\n  \"requiredRoles\": [\"apply_visa\", \"manage_all\"],\n  \"matchType\": \"any\",\n  \"description\": \"Submit new visa applications\",\n  \"sortOrder\": 0\n}"
+                }
+              }
+            },
+            {
+              "name": "Add Rule — GET /* requires view_applications",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services/{{service_visa_id}}/rules",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"pathPattern\": \"/*\",\n  \"httpMethods\": [\"GET\"],\n  \"requiredRoles\": [\"view_applications\", \"manage_all\"],\n  \"matchType\": \"any\",\n  \"description\": \"View/list applications\",\n  \"sortOrder\": 1\n}"
+                }
+              }
+            },
+            {
+              "name": "Add Rule — GET / (list) requires view_applications",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services/{{service_visa_id}}/rules",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"pathPattern\": \"/\",\n  \"httpMethods\": [\"GET\"],\n  \"requiredRoles\": [\"view_applications\", \"manage_all\"],\n  \"matchType\": \"any\",\n  \"description\": \"List all applications\",\n  \"sortOrder\": 1\n}"
+                }
+              }
+            },
+            {
+              "name": "Add Rule — PUT /*/approve requires approve_visa",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services/{{service_visa_id}}/rules",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"pathPattern\": \"/*/approve\",\n  \"httpMethods\": [\"PUT\"],\n  \"requiredRoles\": [\"approve_visa\", \"manage_all\"],\n  \"matchType\": \"any\",\n  \"description\": \"Approve visa applications\",\n  \"sortOrder\": 0\n}"
+                }
+              }
+            },
+            {
+              "name": "Add Rule — PUT /*/process requires process_visa",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services/{{service_visa_id}}/rules",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"pathPattern\": \"/*/process\",\n  \"httpMethods\": [\"PUT\"],\n  \"requiredRoles\": [\"process_visa\", \"manage_all\"],\n  \"matchType\": \"any\",\n  \"description\": \"Process visa applications\",\n  \"sortOrder\": 0\n}"
+                }
+              }
+            },
+            {
+              "name": "Add Rule — PUT /*/reject requires approve_visa",
+              "request": {
+                "method": "POST",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services/{{service_visa_id}}/rules",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"pathPattern\": \"/*/reject\",\n  \"httpMethods\": [\"PUT\"],\n  \"requiredRoles\": [\"approve_visa\", \"manage_all\"],\n  \"matchType\": \"any\",\n  \"description\": \"Reject visa applications\",\n  \"sortOrder\": 0\n}"
+                }
+              }
+            },
+            {
+              "name": "Update Rule",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+                  { "key": "Content-Type", "value": "application/json" }
+                ],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services/{{service_visa_id}}/rules/{{rule_id}}",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"requiredRoles\": [\"apply_visa\", \"manage_all\"],\n  \"sortOrder\": 0\n}"
+                }
+              }
+            },
+            {
+              "name": "Delete Rule",
+              "request": {
+                "method": "DELETE",
+                "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/services/{{service_visa_id}}/rules/{{rule_id}}"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Route Config",
+          "item": [
+            {
+              "name": "Get Route Config",
+              "request": {
+                "method": "GET",
+                "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/route"
+              }
+            },
+            {
+              "name": "Toggle Route",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+                "url": "{{auth_service_url}}/api/admin/products/{{product_id}}/route/toggle"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Central Auth — Tenants (platform_admin)",
+      "description": "Tenant management — create organizations, manage lifecycle.\n\nRequires: platform_admin token.",
+      "item": [
+        {
+          "name": "Create Tenant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "var data = json.data || json;",
+                  "if (data && data.id) {",
+                  "  pm.collectionVariables.set('tenant_id', data.id);",
+                  "  console.log('Tenant ID saved:', data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{auth_service_url}}/api/tenants",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"ACME Corporation\",\n  \"alias\": \"acme\",\n  \"product\": \"doer-visa\",\n  \"plan\": \"pro\",\n  \"maxUsers\": 100,\n  \"billingEmail\": \"billing@acme.com\",\n  \"domain\": \"acme.com\",\n  \"adminEmail\": \"admin@acme.com\",\n  \"adminFullName\": \"ACME Admin\",\n  \"adminPassword\": \"Test1234@pass\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List Tenants",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": {
+              "raw": "{{auth_service_url}}/api/tenants?page=1&limit=20",
+              "host": ["{{auth_service_url}}"],
+              "path": ["api", "tenants"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Tenant Detail",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{auth_service_url}}/api/tenants/{{tenant_id}}"
+          }
+        },
+        {
+          "name": "Update Tenant",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{auth_service_url}}/api/tenants/{{tenant_id}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"plan\": \"enterprise\",\n  \"maxUsers\": 500\n}"
+            }
+          }
+        },
+        {
+          "name": "Deactivate Tenant",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{auth_service_url}}/api/tenants/{{tenant_id}}/deactivate"
+          }
+        },
+        {
+          "name": "Activate Tenant",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{auth_service_url}}/api/tenants/{{tenant_id}}/activate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Central Auth — Users (tenant scoped)",
+      "description": "User management within a tenant.\n\nRequires: platform_admin or tenant_admin token.",
+      "item": [
+        {
+          "name": "Create User in Tenant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "var data = json.data || json;",
+                  "if (data && data.id) {",
+                  "  pm.collectionVariables.set('user_id', data.id);",
+                  "  console.log('User ID saved:', data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{auth_service_url}}/api/tenants/{{tenant_id}}/users",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"employee@acme.com\",\n  \"fullName\": \"ACME Employee\",\n  \"phone\": \"+966501112222\",\n  \"password\": \"Test1234@pass\",\n  \"realmRole\": \"tenant_employee\",\n  \"clientRoles\": [\"apply_visa\", \"view_applications\"]\n}"
+            }
+          }
+        },
+        {
+          "name": "List Users in Tenant",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{auth_service_url}}/api/tenants/{{tenant_id}}/users"
+          }
+        },
+        {
+          "name": "Get User Detail",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{auth_service_url}}/api/tenants/{{tenant_id}}/users/{{user_id}}"
+          }
+        },
+        {
+          "name": "Update User Roles",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{auth_service_url}}/api/tenants/{{tenant_id}}/users/{{user_id}}/roles",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"realmRole\": \"tenant_employee\",\n  \"clientRoles\": [\"apply_visa\", \"view_applications\", \"process_visa\"]\n}"
+            }
+          }
+        },
+        {
+          "name": "Disable User",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{auth_service_url}}/api/tenants/{{tenant_id}}/users/{{user_id}}/disable"
+          }
+        },
+        {
+          "name": "Enable User",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{auth_service_url}}/api/tenants/{{tenant_id}}/users/{{user_id}}/enable"
+          }
+        },
+        {
+          "name": "Remove User from Tenant",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{auth_service_url}}/api/tenants/{{tenant_id}}/users/{{user_id}}"
+          }
+        },
+        {
+          "name": "Invite User to Tenant",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{auth_service_url}}/api/tenants/{{tenant_id}}/users/invite",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"newhire@acme.com\",\n  \"role\": \"tenant_employee\",\n  \"expiresInHours\": 72\n}"
+            }
+          }
+        },
+        {
+          "name": "List Available Roles for Tenant",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{auth_service_url}}/api/tenants/{{tenant_id}}/users/roles/available"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Central Auth — Platform (platform_admin)",
+      "description": "Platform-wide stats, audit logs, user search.\n\nRequires: platform_admin token.",
+      "item": [
+        {
+          "name": "Get Platform Stats",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{auth_service_url}}/api/platform/stats"
+          }
+        },
+        {
+          "name": "Query Audit Logs",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": {
+              "raw": "{{auth_service_url}}/api/platform/audit-logs?page=1&limit=20",
+              "host": ["{{auth_service_url}}"],
+              "path": ["api", "platform", "audit-logs"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" },
+                { "key": "action", "value": "", "disabled": true },
+                { "key": "resourceType", "value": "", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Search Users (Cross-Tenant)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": {
+              "raw": "{{auth_service_url}}/api/platform/users?q=acme&max=20",
+              "host": ["{{auth_service_url}}"],
+              "path": ["api", "platform", "users"],
+              "query": [
+                { "key": "q", "value": "acme" },
+                { "key": "max", "value": "20" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Visa Management (via APISIX Gateway)",
+      "description": "Requests go through APISIX → Lua RBAC check → visa-mgmt backend on port 4001.\n\nRequires: valid Bearer token. Gateway enforces RBAC rules before requests reach the backend.",
+      "item": [
+        {
+          "name": "Health Check (direct, no auth)",
+          "request": {
+            "method": "GET",
+            "url": "http://localhost:4001/api/visa/applications/health"
+          }
+        },
+        {
+          "name": "Get My Identity",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/applications/me"
+          }
+        },
+        {
+          "name": "Create Application",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json && json.id) {",
+                  "  pm.collectionVariables.set('application_id', json.id);",
+                  "  console.log('Application ID saved:', json.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{apisix_url}}/api/visa/applications",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"destination\": \"Japan\",\n  \"purpose\": \"Business conference\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List Applications",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/applications"
+          }
+        },
+        {
+          "name": "Get Application by ID",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/applications/{{application_id}}"
+          }
+        },
+        {
+          "name": "Process Application",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/applications/{{application_id}}/process"
+          }
+        },
+        {
+          "name": "Approve Application",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/applications/{{application_id}}/approve"
+          }
+        },
+        {
+          "name": "Reject Application",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/applications/{{application_id}}/reject"
+          }
+        },
+        {
+          "name": "Delete Application",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/applications/{{application_id}}"
+          }
+        },
+        {
+          "name": "RBAC TEST — No Token (expect 401)",
+          "request": {
+            "method": "GET",
+            "url": "{{apisix_url}}/api/visa/applications"
+          }
+        },
+        {
+          "name": "RBAC TEST — Unmatched Route (expect 403)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/applications/some-id/unknown-action"
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Document Management (via APISIX Gateway)",
+      "description": "Requests go through APISIX → doc-mgmt backend on port 4002.\n\nIf no RBAC rules are configured on this service, all authenticated requests pass through (open service).",
+      "item": [
+        {
+          "name": "Health Check (direct, no auth)",
+          "request": {
+            "method": "GET",
+            "url": "http://localhost:4002/api/visa/documents/health"
+          }
+        },
+        {
+          "name": "Get My Identity",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/documents/me"
+          }
+        },
+        {
+          "name": "Upload Document",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json && json.id) {",
+                  "  pm.collectionVariables.set('document_id', json.id);",
+                  "  console.log('Document ID saved:', json.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "url": "{{apisix_url}}/api/visa/documents",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fileName\": \"passport.pdf\",\n  \"fileType\": \"application/pdf\",\n  \"fileSize\": 2048,\n  \"applicationId\": \"{{application_id}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List Documents",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/documents"
+          }
+        },
+        {
+          "name": "Get Document by ID",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/documents/{{document_id}}"
+          }
+        },
+        {
+          "name": "Verify Document",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/documents/{{document_id}}/verify"
+          }
+        },
+        {
+          "name": "Reject Document",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/documents/{{document_id}}/reject"
+          }
+        },
+        {
+          "name": "Delete Document",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tenant_admin_token}}" }],
+            "url": "{{apisix_url}}/api/visa/documents/{{document_id}}"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,7 @@
-import { IsArray, IsInt, IsNotEmpty, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsArray, IsInt, IsNotEmpty, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { CreateProductServiceDto } from './create-product-service.dto';
 
 export class CreateProductDto {
   @ApiProperty({ example: 'My Product' })
@@ -69,4 +71,14 @@ export class CreateProductDto {
   @IsOptional()
   @IsString()
   defaultRole?: string;
+
+  @ApiPropertyOptional({
+    description: 'Microservices for this product (multi-service routing mode)',
+    type: [CreateProductServiceDto],
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateProductServiceDto)
+  services?: CreateProductServiceDto[];
 }

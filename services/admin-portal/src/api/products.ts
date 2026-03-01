@@ -13,6 +13,7 @@ export interface Product {
   kcBackendClientSecret: string | null;
   apisixRouteId: string | null;
   status: "active" | "inactive";
+  servicesCount: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -27,6 +28,7 @@ export interface CreateProductPayload {
   permissions?: { name: string; description?: string }[];
   roles?: { name: string; description?: string; permissions: string[] }[];
   defaultRole?: string;
+  services?: CreateServicePayload[];
 }
 
 export interface UpdateProductPayload {
@@ -42,6 +44,69 @@ export interface ClientRole {
   name: string;
   description?: string;
   composite?: boolean;
+}
+
+export interface ProductServiceDef {
+  id: string;
+  productId: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  host: string;
+  port: number;
+  basePath: string;
+  apisixRouteId: string | null;
+  status: "active" | "inactive";
+  ruleCount?: number;
+  rules?: RouteRule[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RouteRule {
+  id: string;
+  serviceId: string;
+  pathPattern: string;
+  httpMethods: string[];
+  requiredRoles: string[];
+  matchType: "any" | "all";
+  description: string | null;
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface CreateServicePayload {
+  name: string;
+  slug: string;
+  description?: string;
+  host: string;
+  port: number;
+  basePath: string;
+}
+
+export interface UpdateServicePayload {
+  name?: string;
+  description?: string;
+  host?: string;
+  port?: number;
+}
+
+export interface CreateRulePayload {
+  pathPattern: string;
+  httpMethods: string[];
+  requiredRoles: string[];
+  matchType?: "any" | "all";
+  description?: string;
+  sortOrder?: number;
+}
+
+export interface UpdateRulePayload {
+  pathPattern?: string;
+  httpMethods?: string[];
+  requiredRoles?: string[];
+  matchType?: "any" | "all";
+  description?: string;
+  sortOrder?: number;
 }
 
 export const productsApi = {
@@ -89,6 +154,40 @@ export const productsApi = {
 
   // Tenants
   getTenants: (id: string) => apiCall<Tenant[]>(`/api/admin/products/${id}/tenants`),
+
+  // Services (multi-service routing)
+  getServices: (id: string) =>
+    apiCall<ProductServiceDef[]>(`/api/admin/products/${id}/services`),
+  addService: (id: string, data: CreateServicePayload) =>
+    apiCall<ProductServiceDef>(`/api/admin/products/${id}/services`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  getServiceDetail: (id: string, serviceId: string) =>
+    apiCall<ProductServiceDef>(`/api/admin/products/${id}/services/${serviceId}`),
+  updateService: (id: string, serviceId: string, data: UpdateServicePayload) =>
+    apiCall<ProductServiceDef>(`/api/admin/products/${id}/services/${serviceId}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
+  deleteService: (id: string, serviceId: string) =>
+    apiCall<void>(`/api/admin/products/${id}/services/${serviceId}`, { method: "DELETE" }),
+  syncServiceRoute: (id: string, serviceId: string) =>
+    apiCall<void>(`/api/admin/products/${id}/services/${serviceId}/sync`, { method: "POST" }),
+
+  // Service Route Rules (RBAC)
+  addRule: (id: string, serviceId: string, data: CreateRulePayload) =>
+    apiCall<RouteRule>(`/api/admin/products/${id}/services/${serviceId}/rules`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  updateRule: (id: string, serviceId: string, ruleId: string, data: UpdateRulePayload) =>
+    apiCall<RouteRule>(`/api/admin/products/${id}/services/${serviceId}/rules/${ruleId}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
+  deleteRule: (id: string, serviceId: string, ruleId: string) =>
+    apiCall<void>(`/api/admin/products/${id}/services/${serviceId}/rules/${ruleId}`, { method: "DELETE" }),
 };
 
 export interface Tenant {
