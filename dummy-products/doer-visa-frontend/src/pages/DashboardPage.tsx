@@ -13,12 +13,10 @@ interface Application {
 }
 
 const capabilities = [
-  { role: "apply_visa", label: "Create Applications" },
-  { role: "view_own_status", label: "View Own Applications" },
-  { role: "view_applications", label: "View All Org Applications" },
-  { role: "process_visa", label: "Process Applications" },
-  { role: "approve_visa", label: "Approve / Reject Applications" },
-  { role: "manage_applications", label: "Manage All Applications" },
+  { role: "create_application", label: "Create Applications" },
+  { role: "view_application", label: "View Applications" },
+  { role: "process_application", label: "Process Applications" },
+  { role: "approve_application", label: "Approve / Reject Applications" },
   { role: "manage_all", label: "Full Access" },
 ];
 
@@ -78,6 +76,10 @@ export function DashboardPage() {
     ? Array.isArray(user.organization) ? user.organization[0] : Object.keys(user.organization)[0]
     : "none";
 
+  // Identify composite role (admin/employee/student) vs individual permissions
+  const knownRoles = ["admin", "employee", "student"];
+  const assignedRole = knownRoles.find((r) => clientRoles.includes(r)) || "none";
+
   return (
     <>
       <Navbar />
@@ -88,7 +90,13 @@ export function DashboardPage() {
           <div style={s.userInfo}>
             <span><span style={s.label}>Email: </span>{user?.email}</span>
             <span><span style={s.label}>Organization: </span>{orgId}</span>
-            <span><span style={s.label}>Realm Roles: </span>{user?.realm_access?.roles?.join(", ") || "none"}</span>
+            <span><span style={s.label}>Realm Roles: </span>{user?.realm_access?.roles?.filter((r) => !["default-roles-doer", "offline_access", "uma_authorization"].includes(r)).join(", ") || "none"}</span>
+          </div>
+          <div style={{ ...s.userInfo, marginTop: "8px" }}>
+            <span><span style={s.label}>Product Role: </span>
+              <span style={{ padding: "2px 10px", borderRadius: "12px", fontSize: "12px", fontWeight: 600, background: "#dbeafe", color: "#1e40af" }}>{assignedRole}</span>
+            </span>
+            <span><span style={s.label}>All Client Roles: </span>{clientRoles.join(", ") || "none"}</span>
           </div>
         </div>
 

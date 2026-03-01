@@ -57,9 +57,9 @@ interface Props {
 
 export function ApplicationList({ applications, clientRoles, onRefresh }: Props) {
   const canProcess =
-    clientRoles.includes("process_visa") || clientRoles.includes("manage_all");
+    clientRoles.includes("process_application") || clientRoles.includes("manage_all");
   const canApprove =
-    clientRoles.includes("approve_visa") || clientRoles.includes("manage_all");
+    clientRoles.includes("approve_application") || clientRoles.includes("manage_all");
 
   const handleProcess = async (id: string) => {
     await apiCall(`/api/visa/applications/${id}/process`, { method: "PUT" });

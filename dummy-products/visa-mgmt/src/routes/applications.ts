@@ -19,7 +19,7 @@ applicationRoutes.get("/me", requireAuth, (req, res) => {
 applicationRoutes.post(
   "/",
   requireAuth,
-  requireRole("apply_visa", "manage_all"),
+  requireRole("create_application", "manage_all"),
   (req, res) => {
     const { destination, purpose } = req.body;
     if (!destination || !purpose) {
@@ -49,7 +49,7 @@ applicationRoutes.get("/", requireAuth, (req, res) => {
   }
   const roles = req.user!.clientRoles;
   const canViewAll =
-    roles.includes("view_applications") ||
+    roles.includes("view_application") ||
     roles.includes("manage_all");
 
   if (canViewAll) {
@@ -68,7 +68,7 @@ applicationRoutes.get("/:id", requireAuth, (req, res) => {
   }
   const roles = req.user!.clientRoles;
   const canViewAll =
-    roles.includes("view_applications") ||
+    roles.includes("view_application") ||
     roles.includes("manage_all");
   if (!canViewAll && app.userId !== req.user!.id) {
     res.status(404).json({ error: "Application not found" });
@@ -81,7 +81,7 @@ applicationRoutes.get("/:id", requireAuth, (req, res) => {
 applicationRoutes.put(
   "/:id/process",
   requireAuth,
-  requireRole("process_visa", "manage_all"),
+  requireRole("process_application", "manage_all"),
   (req, res) => {
     const app = store.findById(req.params.id as string);
     if (!app || app.organizationId !== req.user!.organizationId) {
@@ -101,7 +101,7 @@ applicationRoutes.put(
 applicationRoutes.put(
   "/:id/approve",
   requireAuth,
-  requireRole("approve_visa", "manage_all"),
+  requireRole("approve_application", "manage_all"),
   (req, res) => {
     const app = store.findById(req.params.id as string);
     if (!app || app.organizationId !== req.user!.organizationId) {
@@ -121,7 +121,7 @@ applicationRoutes.put(
 applicationRoutes.put(
   "/:id/reject",
   requireAuth,
-  requireRole("approve_visa", "manage_all"),
+  requireRole("approve_application", "manage_all"),
   (req, res) => {
     const app = store.findById(req.params.id as string);
     if (!app || app.organizationId !== req.user!.organizationId) {

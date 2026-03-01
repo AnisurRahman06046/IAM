@@ -67,10 +67,13 @@ export function ApplicationsPage() {
   const [success, setSuccess] = useState("");
 
   const clientRoles = user?.resource_access?.["doer-visa"]?.roles || [];
-  const canApply = clientRoles.includes("apply_visa") || clientRoles.includes("manage_all");
-  const canProcess = clientRoles.includes("process_visa") || clientRoles.includes("manage_all");
-  const canDecide = clientRoles.includes("approve_visa") || clientRoles.includes("manage_all");
+  const canApply = clientRoles.includes("create_application") || clientRoles.includes("manage_all");
+  const canView = clientRoles.includes("view_application") || clientRoles.includes("manage_all");
+  const canProcess = clientRoles.includes("process_application") || clientRoles.includes("manage_all");
+  const canDecide = clientRoles.includes("approve_application") || clientRoles.includes("manage_all");
   const isAdmin = clientRoles.includes("manage_all");
+  const knownRoles = ["admin", "employee", "student"];
+  const assignedRole = knownRoles.find((r) => clientRoles.includes(r)) || "—";
 
   const loadApps = useCallback(async () => {
     try {
@@ -121,6 +124,27 @@ export function ApplicationsPage() {
     <>
       <Navbar />
       <div style={s.container}>
+        {/* Role Info Banner */}
+        <div style={{ ...s.section, padding: "14px 20px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" as const, fontSize: "13px" }}>
+            <span style={{ fontWeight: 600, color: "#6b7280" }}>Role:</span>
+            <span style={{ padding: "2px 10px", borderRadius: "12px", fontSize: "12px", fontWeight: 600, background: "#dbeafe", color: "#1e40af" }}>{assignedRole}</span>
+            <span style={{ color: "#d1d5db" }}>|</span>
+            {[
+              { flag: canApply, label: "Create" },
+              { flag: canView, label: "View All" },
+              { flag: canProcess, label: "Process" },
+              { flag: canDecide, label: "Approve/Reject" },
+              { flag: isAdmin, label: "Delete Any" },
+            ].map((p) => (
+              <span key={p.label} style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                <span style={{ width: "6px", height: "6px", borderRadius: "50%", background: p.flag ? "#059669" : "#d1d5db" }} />
+                <span style={{ color: p.flag ? "#065f46" : "#9ca3af" }}>{p.label}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+
         {/* Create Form */}
         {canApply && (
           <div style={s.section}>
@@ -214,7 +238,7 @@ export function ApplicationsPage() {
                           Reject
                         </button>
                       )}
-                      {(app.userId === user?.sub && app.status === "submitted") || isAdmin ? (
+                      {((app.userId === user?.sub && app.status === "submitted") || isAdmin) ? (
                         <button
                           onClick={() => handleAction(app.id, "delete", "Delete this application? This cannot be undone.")}
                           style={{ ...s.actionBtn, background: "#f3f4f6", color: "#6b7280" }}
